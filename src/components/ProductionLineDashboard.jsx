@@ -53,10 +53,12 @@ import {
   getLineSettings,
   updateLineTileSize,
   updateLineDesignCode,
+  updateLineDesignGrades,
 } from "../api/settingsApi";
 import { TILE_SIZE_OPTIONS } from "../utils/constants";
 import { KEDA_TILE_SIZES } from "../utils/ratedLineSpeeds";
 import { validateDesignGradeSlots } from "../utils/designGradeSlots";
+import { getDesignGrades } from "../api/designGradesApi";
 import { calculateTileSqm } from "../utils/shiftUtils";
 import { getSizeProduction } from "../utils/sizeProduction";
 import { isCommunicationAffected } from "../utils/stoppageCommunication";
@@ -790,7 +792,8 @@ export default function ProductionLineDashboard({ line, title = line }) {
       const settings = result?.settings || result?.data;
       if (!settings) throw new Error('Current line settings are unavailable.');
       const slots = validateDesignGradeSlots(settings.designGrades || {});
-      setGradeReview({ change, save, editor, slots, baseSize: settings.tileSize, baseDesign: settings.designCode, loading: false });
+      const catalogue = editor === 'design' ? await getDesignGrades() : [];
+      setGradeReview({ change, save, editor, slots, baseSlots: slots, catalogue, baseSize: settings.tileSize, baseDesign: settings.designCode, loading: false });
     } catch (err) {
       setGradeReview(null);
       if (editor === 'size') setSizeModalOpen(true);
@@ -806,11 +809,15 @@ export default function ProductionLineDashboard({ line, title = line }) {
       const settings = result?.settings || result?.data;
       if (result?.success === false || !settings) throw new Error('Unable to verify current grade assignments.');
       const slots = validateDesignGradeSlots(settings.designGrades || {});
-      if (JSON.stringify(slots) !== JSON.stringify(gradeReview.slots) || settings.tileSize !== gradeReview.baseSize || settings.designCode !== gradeReview.baseDesign) {
-        setGradeReview(previous => ({ ...previous, slots, baseSize: settings.tileSize, baseDesign: settings.designCode }));
+      if (JSON.stringify(slots) !== JSON.stringify(gradeReview.baseSlots) || settings.tileSize !== gradeReview.baseSize || settings.designCode !== gradeReview.baseDesign) {
+        setGradeReview(previous => ({ ...previous, slots, baseSlots: slots, baseSize: settings.tileSize, baseDesign: settings.designCode }));
         message.warning('Line settings changed. Please review the current assignments again.'); return;
       }
-      if (await gradeReview.save()) setGradeReview(null);
+      const gradeChange = gradeReview.editor === 'design' ? {
+        designGrades: validateDesignGradeSlots(gradeReview.slots, gradeReview.catalogue.map(item => item.grade)),
+        expectedDesignGrades: gradeReview.baseSlots, expectedDesignCode: gradeReview.baseDesign ?? null,
+      } : undefined;
+      if (await gradeReview.save(gradeChange)) setGradeReview(null);
     } catch (err) { message.error(err.response?.data?.error || err.message); }
     finally { setGradeReviewSaving(false); }
   };
@@ -910,7 +917,7 @@ export default function ProductionLineDashboard({ line, title = line }) {
     loadDesignOptions("");
   }, [live?.tileSize, live?.designCode, loadDesignOptions, canModifyProduction]);
 
-  const saveProductionDesign = useCallback(async function saveDesign(reviewed = false) {
+  const saveProductionDesign = useCallback(async function saveDesign(reviewed = false, gradeChange) {
     if (!canModifyProduction) return;
     const tileSize = String(live?.tileSize || "").trim();
     const designCode = String(selectedDesignCode || "").trim();
@@ -921,14 +928,15 @@ export default function ProductionLineDashboard({ line, title = line }) {
     }
 
     if (KEDA_TILE_SIZES[line] && reviewed !== true) {
-      await requestGradeReview(`Design code: ${designCode} · Tile size: ${tileSize}`, () => saveDesign(true), 'design'); return;
+      await requestGradeReview(`Design code: ${designCode} · Tile size: ${tileSize}`, assignments => saveDesign(true, assignments), 'design'); return;
     }
     setDesignSaving(true);
     try {
-      const response = await updateLineDesignCode({
+      const response = await (gradeChange ? updateLineDesignGrades : updateLineDesignCode)({
         line,
         tileSize,
         designCode,
+        ...gradeChange,
       });
 
       if (response?.success === false) {
@@ -1585,10 +1593,15 @@ export default function ProductionLineDashboard({ line, title = line }) {
         okButtonProps={{ disabled: gradeReview?.loading }} cancelButtonProps={{ disabled: gradeReviewSaving || gradeReview?.loading }}
         closable={!gradeReviewSaving && !gradeReview?.loading} maskClosable={!gradeReviewSaving && !gradeReview?.loading}>
         <Typography.Paragraph><strong>{gradeReview?.change}</strong></Typography.Paragraph>
-        <Typography.Paragraph>Are these grade assignments correct for this change? If they are incorrect, cancel and ask a Manager or Admin to update them in Line Settings.</Typography.Paragraph>
+        <Typography.Paragraph>{gradeReview?.editor === 'design' ? 'Review or change the grade assignments. They will be saved together with the design code.' : 'Confirm the current grade assignments before saving this size change.'}</Typography.Paragraph>
         {gradeReview?.loading ? <Typography.Paragraph>Loading current assignments…</Typography.Paragraph> :
           <Descriptions column={1} bordered size="small" items={Array.from({ length: 16 }, (_, i) => ({
-            key: String(i + 1), label: `Grade number ${i + 1}`, children: gradeReview?.slots?.[i + 1] || 'Unassigned',
+            key: String(i + 1), label: `Grade number ${i + 1}`, children: gradeReview?.editor === 'design' && canModifyProduction ?
+              <Select style={{ width: '100%' }} allowClear showSearch optionFilterProp="label" placeholder="Unassigned"
+                disabled={gradeReviewSaving} value={gradeReview?.slots?.[i + 1] ?? undefined}
+                options={(gradeReview?.catalogue || []).map(item => ({ value: item.grade, label: `${item.grade}${item.description ? ` — ${item.description}` : ''}` }))}
+                onChange={value => setGradeReview(previous => ({ ...previous, slots: { ...previous.slots, [i + 1]: value || null } }))} />
+              : gradeReview?.slots?.[i + 1] || 'Unassigned',
           }))} />}
       </Modal>
 

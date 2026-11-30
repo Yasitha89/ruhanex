@@ -116,9 +116,9 @@ export async function authStep(msg, env, crypto, Buffer, flow) {
       if (!['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method) || !path.startsWith('/api/')) return fail(403, 'Invalid protected route.');
       if (!['GET', 'HEAD'].includes(method) && !allowedOrigins.includes(origin)) return fail(403, 'Invalid request origin.');
       const read = ['GET', 'HEAD'].includes(method);
-      const production = path.startsWith('/api/production/') || ['/api/getShiftsStats', '/api/getDashboardStats', '/api/shift-count', '/api/shift-downtime', '/api/shift-downtime-new', '/api/shift-last', '/api/line_speed', '/api/line-live-summary', '/api/design-codes', '/api/downtime-codes', '/api/line-setting'].includes(path);
+      const production = path.startsWith('/api/production/') || ['/api/getShiftsStats', '/api/getDashboardStats', '/api/shift-count', '/api/shift-downtime', '/api/shift-downtime-new', '/api/shift-last', '/api/line_speed', '/api/line-live-summary', '/api/design-codes', '/api/downtime-codes', '/api/line-setting', '/api/design-grades'].includes(path);
       const adminWrite = ['/api/devices', '/api/design-codes', '/api/machines', '/api/production/machines', '/api/downtime-codes', '/api/authority/verify', '/api/authority/password'].some((value) => path === value || path.startsWith(value + '/'));
-      const operatingWrite = method === 'POST' && ['/api/update-downtime-reason', '/api/line-design-code', '/api/line-tile-size'].includes(path);
+      const operatingWrite = method === 'POST' && ['/api/update-downtime-reason', '/api/line-design-code', '/api/line-tile-size', '/api/production/design-grade-change'].includes(path);
       let allowed = account.role === 'Admin';
       if (account.role === 'Manager') allowed = read || (!adminWrite && (operatingWrite || path === '/api/line-setting' || path === '/api/ai/chat'));
       if (account.role === 'Engineer') allowed = read && (production || ['/api/devices', '/api/getEnergyOverview', '/api/getEnergyMeterData', '/api/getLiveEnergyData', '/api/getHistoricalElectricityData', '/api/getHistoricalEnergyUsage', '/api/getHistoricalEnergyData', '/api/getTemperatureData', '/api/getTemperatureGatewayStatus', '/api/getHistoricalTemperatureData'].includes(path));

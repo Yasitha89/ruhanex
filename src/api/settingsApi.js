@@ -88,6 +88,10 @@ export const updateLineDesignCode = async ({ line, tileSize, designCode }) => {
   });
   return response.data;
 };
+export const updateLineDesignGrades = async (payload) => {
+  const response = await api.post('/api/production/design-grade-change', payload);
+  return response.data;
+};
 
 export const updateLineTileSize = async ({ line, tileSize }) => {
   const response = await api.post("/api/line-tile-size", {

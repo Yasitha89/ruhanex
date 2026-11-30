@@ -76,6 +76,8 @@ for (const role of ['Manager', 'Line Supervisor', 'Engineer']) {
   assert.equal((await request('list', {}, session)).statusCode, 403);
   assert.equal((await authorize(session, '/api/production/monthly-summary')).statusCode, 204);
   assert.equal((await authorize(session, '/api/downtime-codes', 'POST')).statusCode, 403);
+  assert.equal((await authorize(session, '/api/production/design-grade-change', 'POST')).statusCode, role === 'Engineer' ? 403 : 204);
+  assert.equal((await authorize(session, '/api/design-grades')).statusCode, 204);
   assert.equal((await authorize(session, '/api/getEnergyOverview')).statusCode, role === 'Line Supervisor' ? 403 : 204);
   assert.equal((await authorize(session, '/api/line-setting', 'POST')).statusCode, role === 'Manager' ? 204 : 403);
   if(role==='Engineer'){

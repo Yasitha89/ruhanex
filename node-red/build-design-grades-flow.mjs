@@ -7,7 +7,7 @@ export function designGradesStep(msg) {
   if (!msg.designGradeState) {
     const action = msg.designGradeAction;
     const role = msg.req?.headers?.['x-ruhanex-role'];
-    if (role !== 'Admin' && !(action === 'read' && role === 'Manager')) return fail(403, 'Administrator access required to edit grades; Manager access is required to read them.');
+    if (role !== 'Admin' && !(action === 'read' && ['Manager','Line Supervisor','JE'].includes(role))) return fail(403, 'Administrator access required to edit the grade catalogue.');
     msg.designGradeState = { action };
     if (action === 'read') return db('findOne', [{ _id: 'designGrades' }], 'read');
     const b = msg.payload;
