@@ -4,6 +4,7 @@ import { changePassword } from "../api/authApi";
 import { useAuth } from "../services/authContext";
 import NotificationSettings from "../components/NotificationSettings";
 import TelegramUserManagement from "../components/TelegramUserManagement";
+import { operatorGroup } from '../utils/operatorAccess';
 
 export default function Profile() {
   const { user, clearSession } = useAuth();
@@ -31,7 +32,7 @@ export default function Profile() {
         <Form.Item name="confirmPassword" label="Confirm New Password" dependencies={["newPassword"]} rules={[{ required: true }, ({ getFieldValue }) => ({ validator: (_, value) => value === getFieldValue("newPassword") ? Promise.resolve() : Promise.reject(new Error("Passwords do not match.")) })]}><Input.Password autoComplete="new-password" maxLength={128} /></Form.Item>
         <Button type="primary" htmlType="submit" loading={busy}>Change Password</Button>
       </Form>
-      <NotificationSettings user={user} />
+      {!operatorGroup(user.role) && <NotificationSettings user={user} />}
       {user.role === "Admin" && !user.mustChangePassword && <TelegramUserManagement />}
     </Card>
   );

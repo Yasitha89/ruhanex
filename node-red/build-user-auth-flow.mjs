@@ -1,8 +1,9 @@
 import fs from 'node:fs';
+import { operatorLines, authorizeOperator } from './operator-access.mjs';
 
 // Self-contained runtime embedded in the exported Function nodes.
 export async function authStep(msg, env, crypto, Buffer, flow) {
-  const roles = ['Admin', 'Manager', 'Engineer', 'Line Supervisor'];
+  const roles = ['Admin', 'Manager', 'Engineer', 'Line Supervisor', 'Glaze Operator', 'Kiln Operator', 'Keda Operator'];
   const normaliseRole = role => role === 'JE' ? 'Line Supervisor' : role;
   const allowedOrigins = String(env.get('AUTH_APP_ORIGINS') || env.get('AUTH_APP_ORIGIN') || '').split(',').map(value => value.trim()).filter(Boolean);
   const secure = env.get('AUTH_COOKIE_SECURE') !== 'false';
@@ -123,6 +124,7 @@ export async function authStep(msg, env, crypto, Buffer, flow) {
       if (account.role === 'Manager') allowed = read || (!adminWrite && (operatingWrite || path === '/api/line-setting' || path === '/api/ai/chat'));
       if (account.role === 'Engineer') allowed = read && (production || ['/api/devices', '/api/getEnergyOverview', '/api/getEnergyMeterData', '/api/getLiveEnergyData', '/api/getHistoricalElectricityData', '/api/getHistoricalEnergyUsage', '/api/getHistoricalEnergyData', '/api/getTemperatureData', '/api/getTemperatureGatewayStatus', '/api/getHistoricalTemperatureData'].includes(path));
       if (account.role === 'Line Supervisor') allowed = (read && (production || path === '/api/getHistoricalEnergyUsage')) || operatingWrite || (method === 'POST' && path === '/api/ai/chat');
+      if (operatorLines(account.role)) allowed = authorizeOperator(account.role,String(msg.req.headers['x-original-uri']||''),method);
       if (!allowed) return fail(403, 'Your account level does not permit this operation.');
       return finish(204, '', { 'X-Ruhanex-Role': account.role, 'X-Ruhanex-User': account._id });
     }
@@ -164,7 +166,7 @@ export async function authStep(msg, env, crypto, Buffer, flow) {
 const tab = 'rx_user_auth_tab';
 const nodes = [{ id: tab, type: 'tab', label: 'Ruhanex Users and Sessions', disabled: false, info: 'See user-auth.README.md. Configure crypto in functionGlobalContext, AUTH_APP_ORIGIN and secure cookies. Mongo client reused. Manual bootstrap only.' }];
 const functionNode = (id, name, action, x, y) => nodes.push({ id, z: tab, type: 'function', name,
-  func: `${action ? `msg.authAction = ${JSON.stringify(action)};\n` : ''}(${authStep.toString()})(msg, env, global.get('crypto'), Buffer, flow).then(result => { node.send(result); node.done(); }).catch(error => { node.error(error, msg); node.done(); });\nreturn;`, outputs: 2, noerr: 0, initialize: '', finalize: '', libs: [], x, y, wires: [['rx_auth_db_switch'], ['rx_auth_result_switch']] });
+  func: `${operatorLines.toString()}\n${authorizeOperator.toString()}\n${action ? `msg.authAction = ${JSON.stringify(action)};\n` : ''}(${authStep.toString()})(msg, env, global.get('crypto'), Buffer, flow).then(result => { node.send(result); node.done(); }).catch(error => { node.error(error, msg); node.done(); });\nreturn;`, outputs: 2, noerr: 0, initialize: '', finalize: '', libs: [], x, y, wires: [['rx_auth_db_switch'], ['rx_auth_result_switch']] });
 const routes = [['login', 'post', '/api/auth/login'], ['me', 'get', '/api/auth/me'], ['logout', 'post', '/api/auth/logout'], ['password', 'post', '/api/auth/password'], ['list', 'get', '/api/auth/users'], ['create', 'post', '/api/auth/users'], ['authorize', 'get', '/api/auth/authorize'], ['delete', 'delete', '/api/auth/users/:username']];
 routes.forEach(([action, method, url], index) => {
   nodes.push({ id: `rx_auth_${action}_http`, z: tab, type: 'http in', name: method.toUpperCase() + ' ' + url, method, url, upload: false, swaggerDoc: '', x: 190, y: 100 + index * 70, wires: [[`rx_auth_${action}_start`]] });

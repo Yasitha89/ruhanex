@@ -5,7 +5,7 @@ export function designGradeChange(msg,global) {
   const config=(id,stage)=>{msg.gradeChange.stage=stage;msg.payload=[{_id:id}];return [msg,null,null,null];};
   if(!msg.gradeChange){
     const h=msg.req?.headers||{},b=msg.req?.body||msg.payload;
-    if(!h['x-ruhanex-user']||!['Admin','Manager','Line Supervisor','JE'].includes(h['x-ruhanex-role']))return fail(403,'This account cannot change design grades.');
+    if(!h['x-ruhanex-user']||!['Admin','Manager','Line Supervisor','JE','Keda Operator'].includes(h['x-ruhanex-role']))return fail(403,'This account cannot change design grades.');
     if(!b||!/^Keda [123]$/.test(b.line)||typeof b.tileSize!=='string'||typeof b.designCode!=='string'||!b.designCode.trim()||b.designCode.length>100||!Object.hasOwn(b,'expectedDesignCode')||(b.expectedDesignCode!==null&&typeof b.expectedDesignCode!=='string'))return fail(400,'Valid Keda line, size, design and expected settings are required.');
     try{msg.gradeChange={line:b.line,tileSize:b.tileSize,designCode:b.designCode.trim(),expectedDesignCode:b.expectedDesignCode,grades:validateDesignGradeSlots(b.designGrades),expectedGrades:validateDesignGradeSlots(b.expectedDesignGrades),actor:h['x-ruhanex-user']};}
     catch(e){return fail(400,e.message);}

@@ -1,0 +1,112 @@
+[
+  {
+    "id": "rx_operator_write_scope",
+    "type": "subflow",
+    "name": "Enforce operator line write scope",
+    "info": "Insert directly after each production mutation HTTP In. Output 1 to existing validator, output 2 to HTTP response. Checks trusted role, query/body line and stored downtime owner.",
+    "in": [
+      {
+        "x": 40,
+        "y": 80,
+        "wires": [
+          {
+            "id": "rx_op_guard_fn"
+          }
+        ]
+      }
+    ],
+    "out": [
+      {
+        "x": 780,
+        "y": 50,
+        "wires": [
+          {
+            "id": "rx_op_guard_fn",
+            "port": 0
+          }
+        ]
+      },
+      {
+        "x": 780,
+        "y": 150,
+        "wires": [
+          {
+            "id": "rx_op_guard_fn",
+            "port": 2
+          },
+          {
+            "id": "rx_op_guard_error",
+            "port": 0
+          }
+        ]
+      }
+    ],
+    "env": []
+  },
+  {
+    "id": "rx_op_guard_fn",
+    "z": "rx_operator_write_scope",
+    "type": "function",
+    "name": "Check role group and original downtime owner",
+    "func": "function operatorLines(role) {\n  return {'Glaze Operator':['Glaze Line 1','Glaze Line 2','Glaze Line 3'],'Kiln Operator':['Kiln 1','Kiln 2','Kiln 3'],'Keda Operator':['Keda 1','Keda 2','Keda 3']}[role];\n}\nreturn (function operatorWriteGuard(msg,global) {\n  const lines=operatorLines(msg.req?.headers?.['x-ruhanex-role']);\n  if(!lines)return [msg,null,null];\n  const fail=()=>{msg.statusCode=403;msg.payload={success:false,error:'This operator account cannot change this line.'};return [null,null,msg];};\n  if(msg.operatorChecked){\n    const row=Array.isArray(msg.payload)?msg.payload[0]:msg.payload;\n    if(!row||!lines.includes(row.line))return fail();\n    msg.payload=msg.operatorBody;delete msg.operatorBody;delete msg.operatorChecked;return [msg,null,null];\n  }\n  const b=msg.req?.body||msg.payload,q=msg.req?.query||{};\n  if(!msg.req?.headers?.['x-ruhanex-user']||!b||!lines.includes(b.line)||q.line!==b.line)return fail();\n  if(b.device&&!lines.includes((global.get('counterConfig')||{})[b.device]?.line))return fail();\n  if(String(msg.req?.url||'').split('?')[0].endsWith('/update-downtime-reason')){\n    if(typeof b.id!=='string'||!b.id)return fail();\n    msg.operatorBody=msg.payload;msg.operatorChecked=true;\n    msg.payload=[{line:b.line,$expr:{$eq:[{$toString:'$_id'},b.id]}}];return [null,msg,null];\n  }\n  return [msg,null,null];\n})(msg,global);",
+    "outputs": 3,
+    "x": 300,
+    "y": 80,
+    "wires": [
+      [],
+      [
+        "rx_op_guard_read"
+      ],
+      []
+    ]
+  },
+  {
+    "id": "rx_op_guard_read",
+    "z": "rx_operator_write_scope",
+    "type": "mongodb4",
+    "name": "Read selected downtime owner",
+    "clientNode": "8120871193b8f276",
+    "mode": "collection",
+    "collection": "stoppages",
+    "operation": "findOne",
+    "output": "toArray",
+    "maxTimeMS": "15000",
+    "handleDocId": false,
+    "x": 580,
+    "y": 80,
+    "wires": [
+      [
+        "rx_op_guard_fn"
+      ]
+    ]
+  },
+  {
+    "id": "rx_op_guard_catch",
+    "z": "rx_operator_write_scope",
+    "type": "catch",
+    "name": "Scope lookup failed",
+    "scope": [
+      "rx_op_guard_fn",
+      "rx_op_guard_read"
+    ],
+    "uncaught": false,
+    "x": 250,
+    "y": 220,
+    "wires": [
+      [
+        "rx_op_guard_error"
+      ]
+    ]
+  },
+  {
+    "id": "rx_op_guard_error",
+    "z": "rx_operator_write_scope",
+    "type": "function",
+    "name": "Fail closed",
+    "func": "msg.statusCode=503;msg.payload={success:false,error:'Cannot verify operator line access.'};return msg;",
+    "outputs": 1,
+    "x": 560,
+    "y": 220,
+    "wires": []
+  }
+]

@@ -37,10 +37,10 @@ export async function saveLineSettings(settings) {
   }
 }
 
-export async function getDesignCodes({ tileSize, search = "" }) {
+export async function getDesignCodes({ line, tileSize, search = "" }) {
   try {
     const response = await api.get("/api/design-codes", {
-      params: { tileSize, search },
+      params: { line, tileSize, search },
     });
     return response.data;
   } catch (error) {
@@ -85,11 +85,11 @@ export const updateLineDesignCode = async ({ line, tileSize, designCode }) => {
     line,
     tileSize,
     designCode,
-  });
+  }, { params: { line } });
   return response.data;
 };
 export const updateLineDesignGrades = async (payload) => {
-  const response = await api.post('/api/production/design-grade-change', payload);
+  const response = await api.post('/api/production/design-grade-change', payload, { params: { line: payload.line } });
   return response.data;
 };
 
@@ -97,7 +97,7 @@ export const updateLineTileSize = async ({ line, tileSize }) => {
   const response = await api.post("/api/line-tile-size", {
     line,
     tileSize,
-  });
+  }, { params: { line } });
   return response.data;
 };
 

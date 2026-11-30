@@ -3,6 +3,7 @@ import { useAuth } from "../services/authContext";
 import { Alert, Form, Input, Button, Typography } from "antd";
 import { UserOutlined, LockOutlined } from "@ant-design/icons";
 import { Navigate, useNavigate } from "react-router-dom";
+import { homePage } from '../utils/operatorAccess';
 
 const { Title } = Typography;
 
@@ -16,11 +17,11 @@ export default function Login() {
     setBusy(true); setError('');
     try {
       const account = await login(username.trim(),password);
-      navigate(account.mustChangePassword ? '/profile' : '/dashboard', {replace:true});
+      navigate(account.mustChangePassword ? '/profile' : homePage(account.role), {replace:true});
     } catch(err) { setError(err.response?.data?.error || err.message || 'Unable to sign in.'); }
     finally { setBusy(false); }
   };
-  if (user) return <Navigate to={user.mustChangePassword ? '/profile' : '/dashboard'} replace />;
+  if (user) return <Navigate to={user.mustChangePassword ? '/profile' : homePage(user.role)} replace />;
   return <div style={styles.container}><div style={styles.glassCard}>
     <img src="/logo.png" alt="Company Logo" style={styles.logo} />
     <Title level={3} style={{color:'#fff',textAlign:'center'}}>Ruhanex Technology</Title>

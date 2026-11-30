@@ -91,6 +91,19 @@ for (const role of ['Manager', 'Line Supervisor', 'Engineer']) {
 assert.equal((await request('list', {}, admin)).payload.users.length, 4);
 // The extra role scenarios should not consume the later login tests' rate limit.
 flow.set('ruhanexAuthAttempts', {});
+for (const [username,role,line] of [['glaze','Glaze Operator','Glaze Line 1'],['kiln','Kiln Operator','Kiln 1'],['keda','Keda Operator','Keda 1']]) {
+  assert.equal((await request('create',{username,displayName:username,role,password:'Operator-initial-123'},admin)).statusCode,201);
+  let session=cookieOf(await login(username,'Operator-initial-123'));
+  assert.equal((await request('password',{currentPassword:'Operator-initial-123',newPassword:'Operator-replacement-123'},session)).statusCode,200);
+  session=cookieOf(await login(username,'Operator-replacement-123'));
+  assert.equal((await request('me',{},session)).payload.user.role,role);
+  assert.equal((await authorize(session,'/api/production/live-summary?line='+encodeURIComponent(line))).statusCode,204);
+  assert.equal((await authorize(session,'/api/production/monthly-summary?line='+encodeURIComponent(line))).statusCode,403);
+  assert.equal((await authorize(session,'/api/line-design-code?line='+encodeURIComponent(line),'POST')).statusCode,204);
+  assert.equal((await authorize(session,'/api/line-design-code?line=Unassigned','POST')).statusCode,403);
+  assert.equal((await request('list',{},session)).statusCode,403);
+}
+flow.set('ruhanexAuthAttempts', {});
 for(const path of ['/dashboard','/keda2','/process/milling/temperature','/energyoverview','/energydashboard','/energy_live'])assert(canAccessPage('Engineer',path));
 for(const path of ['/settings','/users','/historical_data','/device_administration'])assert(!canAccessPage('Engineer',path));
 assert.equal((await request('create', { username: 'shortpass', displayName: 'Short Password', role: 'Line Supervisor', password: 'abc' }, admin)).statusCode, 400);

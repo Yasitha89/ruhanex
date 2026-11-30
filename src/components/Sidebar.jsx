@@ -8,11 +8,15 @@ import {
 } from "@ant-design/icons";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../services/authContext";
+import { operatorGroup, operatorPath } from '../utils/operatorAccess';
 
 export default function Sidebar() {
   const navigate = useNavigate();
   const location = useLocation();
   const { user } = useAuth();
+  const group = operatorGroup(user.role);
+  if (group) return <Menu theme="dark" mode="inline" selectedKeys={[location.pathname]}
+    items={group.lines.map(([id, label]) => ({ key: operatorPath(group.key, id), label, icon: <AppstoreOutlined />, onClick: () => navigate(operatorPath(group.key, id)) }))} />;
   const filterMenu = (items) => items.filter((item) => {
     if (user.role === "Engineer") return ["dashboard", "production", "process", "milling", "energy", "energy_overview", "energy_meter", "energy_live", "keda1", "keda2", "keda3", "kiln1", "kiln2", "gl1", "gl3"].includes(item.key);
     if (["Line Supervisor", "JE"].includes(user.role)) return ["dashboard", "production", "keda1", "keda2", "keda3", "kiln1", "kiln2", "gl1", "gl3"].includes(item.key);

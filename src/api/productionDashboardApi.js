@@ -102,7 +102,7 @@ export const updateProductionDowntimeReason = async ({
     downtimeType,
     plannedCategory,
     downtimeCode,
-  });
+  }, { params: { line } });
 
   return response.data;
 };

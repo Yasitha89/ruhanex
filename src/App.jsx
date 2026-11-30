@@ -24,6 +24,7 @@ import EnergyHistoricalReport from "./pages/EnergyHistoricalReport";
 import EnergyLiveMonitor from "./pages/EnergyLiveMonitor";
 import DeviceAdministration from "./pages/DeviceAdministration";
 import ProductionMasterData from "./pages/ProductionMasterData";
+import OperatorProduction from './pages/OperatorProduction';
 
 function App() {
   return (
@@ -41,6 +42,7 @@ function App() {
           }
         >
           <Route path="dashboard" element={<Dashboard />} />
+          <Route path="operator/:group/:lineId" element={<OperatorProduction />} />
           <Route path="profile" element={<Profile />} />
           <Route path="users" element={<Users />} />
           <Route path="keda1" element={<Keda1 />} />

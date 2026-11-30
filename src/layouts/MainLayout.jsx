@@ -7,6 +7,7 @@ import HeaderBar from "../components/HeaderBar";
 import AskAiDrawer from "../components/AskAiDrawer";
 import { useAuth } from "../services/authContext";
 import "./MainLayout.css";
+import { operatorGroup } from '../utils/operatorAccess';
 
 const { Header, Sider, Content } = Layout;
 const { useBreakpoint } = Grid;
@@ -51,7 +52,7 @@ export default function MainLayout() {
 
         <div className="app-header-spacer" />
         <div className="app-header-actions">
-          {!user.mustChangePassword && !["Line Supervisor", "JE", "Engineer"].includes(user.role) && <AskAiDrawer />}
+          {!user.mustChangePassword && !operatorGroup(user.role) && !["Line Supervisor", "JE", "Engineer"].includes(user.role) && <AskAiDrawer />}
           <HeaderBar />
         </div>
       </Header>

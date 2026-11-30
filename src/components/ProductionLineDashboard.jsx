@@ -129,9 +129,9 @@ function KpiCard({ icon, label, value, suffix, children, tone = "blue" }) {
   );
 }
 
-export default function ProductionLineDashboard({ line, title = line }) {
+export default function ProductionLineDashboard({ line, title = line, operatorView = false }) {
   const { user } = useAuth();
-  const canDownloadExcel = canExportProduction(user?.role);
+  const canDownloadExcel = !operatorView && canExportProduction(user?.role);
   const canModifyProduction = canEditProduction(user?.role);
   const quality = /^Keda [123]$/.test(line);
   const [sizeModalOpen, setSizeModalOpen] = useState(false);
@@ -480,12 +480,13 @@ export default function ProductionLineDashboard({ line, title = line }) {
   }, [loadCurrentStops]);
 
   useEffect(() => {
+    if (operatorView) return undefined;
     loadMonthly();
     const currentMonth = month.isSame(dayjs(), "month");
     if (!currentMonth) return undefined;
     const timer = window.setInterval(loadMonthly, 60000);
     return () => window.clearInterval(timer);
-  }, [loadMonthly, month]);
+  }, [loadMonthly, month, operatorView]);
 
   useEffect(() => {
     setTileSeries([]);
@@ -870,6 +871,7 @@ export default function ProductionLineDashboard({ line, title = line }) {
       setDesignSearching(true);
       try {
         const response = await getDesignCodes({
+          line,
           tileSize,
           search: String(search || "").trim(),
         });
@@ -1220,7 +1222,7 @@ export default function ProductionLineDashboard({ line, title = line }) {
         )}
       </Row>
 
-      <Card
+      {!operatorView && <Card
         className="production-dashboard-card production-monthly-card"
         title={
           <div className="production-section-title">
@@ -1263,7 +1265,7 @@ export default function ProductionLineDashboard({ line, title = line }) {
           data={monthly}
           loading={monthlyLoading && !monthly}
         />
-      </Card>
+      </Card>}
 
       <Card
         className="production-dashboard-card production-analysis-card"

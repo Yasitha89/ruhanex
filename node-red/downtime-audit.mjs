@@ -2,7 +2,7 @@ export function prepareDowntimeAudit(msg) {
   const fail=(status,error)=>{msg.statusCode=status;msg.payload={success:false,error};return [null,msg];};
   const headers=msg.req?.headers||{};
   const username=headers['x-ruhanex-user'],role=headers['x-ruhanex-role'];
-  if(typeof username!=='string'||!username.trim()||username.length>100||!['Admin','Manager','Line Supervisor','JE'].includes(role))return fail(401,'Authenticated user identity is required for this change.');
+  if(typeof username!=='string'||!username.trim()||username.length>100||!['Admin','Manager','Line Supervisor','JE','Glaze Operator','Kiln Operator','Keda Operator'].includes(role))return fail(401,'Authenticated user identity is required for this change.');
   const args=msg.payload;
   if(!Array.isArray(args)||!args[0]||!args[1]?.$set||!msg._msgid)return fail(500,'Unable to prepare downtime audit.');
   msg.downtimeAudit={id:'downtime:'+msg._msgid,username,role,filter:args[0],update:args[1]};
@@ -15,6 +15,8 @@ export function captureDowntimeBefore(msg) {
   const fail=(status,error)=>{msg.statusCode=status;msg.payload={success:false,error};return [null,msg];};
   if(!doc)return fail(404,'Downtime record was not found.');
   const a=msg.downtimeAudit;
+  const scope={'Glaze Operator':['Glaze Line 1','Glaze Line 2','Glaze Line 3'],'Kiln Operator':['Kiln 1','Kiln 2','Kiln 3'],'Keda Operator':['Keda 1','Keda 2','Keda 3']}[a.role];
+  if(scope&&!scope.includes(doc.line))return fail(403,'Downtime belongs to another production group.');
   const fields=['reason','machine','machineCode','downtimeType','plannedCategory','downtimeCode'];
   a.before={};a.after={};const conditions=[];
   for(const field of [...fields,'updatedAt']) {
