@@ -937,5 +937,12 @@
   }
 }
 
+.production-grade-assignment-list { display: grid; gap: 12px; }
+.production-grade-assignment-row { display: grid; grid-template-columns: 120px minmax(0, 1fr); align-items: center; gap: 8px; }
+.production-grade-assignment-row label { font-weight: 500; }
+@media (max-width: 575px) {
+  .production-grade-assignment-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .production-grade-assignment-row .ant-select { min-height: 44px; }
+}
 .production-kpi-subcontent .production-quality-kpi-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 12px; }
 .production-kpi-subcontent .production-quality-kpi-row > span { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 4px; }

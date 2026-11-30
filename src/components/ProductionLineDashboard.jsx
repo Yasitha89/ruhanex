@@ -59,6 +59,7 @@ import { TILE_SIZE_OPTIONS } from "../utils/constants";
 import { KEDA_TILE_SIZES } from "../utils/ratedLineSpeeds";
 import { validateDesignGradeSlots } from "../utils/designGradeSlots";
 import { getDesignGrades } from "../api/designGradesApi";
+import useTouchInput from '../hooks/useTouchInput';
 import { calculateTileSqm } from "../utils/shiftUtils";
 import { getSizeProduction } from "../utils/sizeProduction";
 import { isCommunicationAffected } from "../utils/stoppageCommunication";
@@ -131,6 +132,7 @@ function KpiCard({ icon, label, value, suffix, children, tone = "blue" }) {
 
 export default function ProductionLineDashboard({ line, title = line, operatorView = false }) {
   const { user } = useAuth();
+  const touchInput = useTouchInput();
   const canDownloadExcel = !operatorView && canExportProduction(user?.role);
   const canModifyProduction = canEditProduction(user?.role);
   const quality = /^Keda [123]$/.test(line);
@@ -1597,14 +1599,18 @@ export default function ProductionLineDashboard({ line, title = line, operatorVi
         <Typography.Paragraph><strong>{gradeReview?.change}</strong></Typography.Paragraph>
         <Typography.Paragraph>{gradeReview?.editor === 'design' ? 'Review or change the grade assignments. They will be saved together with the design code.' : 'Confirm the current grade assignments before saving this size change.'}</Typography.Paragraph>
         {gradeReview?.loading ? <Typography.Paragraph>Loading current assignments…</Typography.Paragraph> :
-          <Descriptions column={1} bordered size="small" items={Array.from({ length: 16 }, (_, i) => ({
-            key: String(i + 1), label: `Grade number ${i + 1}`, children: gradeReview?.editor === 'design' && canModifyProduction ?
-              <Select style={{ width: '100%' }} allowClear showSearch optionFilterProp="label" placeholder="Unassigned"
+          <div className="production-grade-assignment-list">{Array.from({ length: 16 }, (_, i) => (
+            <div className="production-grade-assignment-row" key={i + 1}>
+              <label htmlFor={`production-grade-${i + 1}`}>Grade number {i + 1}</label>
+              {gradeReview?.editor === 'design' && canModifyProduction ?
+              <Select id={`production-grade-${i + 1}`} aria-label={`Grade number ${i + 1}`} style={{ width: '100%', minWidth: 0 }} allowClear showSearch={!touchInput} optionFilterProp="label" placeholder="Unassigned"
+                placement="bottomLeft" popupMatchSelectWidth
                 disabled={gradeReviewSaving} value={gradeReview?.slots?.[i + 1] ?? undefined}
                 options={(gradeReview?.catalogue || []).map(item => ({ value: item.grade, label: `${item.grade}${item.description ? ` — ${item.description}` : ''}` }))}
                 onChange={value => setGradeReview(previous => ({ ...previous, slots: { ...previous.slots, [i + 1]: value || null } }))} />
-              : gradeReview?.slots?.[i + 1] || 'Unassigned',
-          }))} />}
+              : <span>{gradeReview?.slots?.[i + 1] || 'Unassigned'}</span>}
+            </div>
+          ))}</div>}
       </Modal>
 
       <Modal
