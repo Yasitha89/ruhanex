@@ -14,7 +14,7 @@ export default function Sidebar() {
   const navigate = useNavigate();
   const location = useLocation();
   const { user } = useAuth();
-  const group = operatorGroup(user.role);
+  const group = operatorGroup(user.role, user.username);
   if (group) return <Menu theme="dark" mode="inline" selectedKeys={[location.pathname]}
     items={group.lines.map(([id, label]) => ({ key: operatorPath(group.key, id), label, icon: <AppstoreOutlined />, onClick: () => navigate(operatorPath(group.key, id)) }))} />;
   const filterMenu = (items) => items.filter((item) => {

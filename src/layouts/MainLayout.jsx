@@ -20,6 +20,7 @@ export default function MainLayout() {
   const location = useLocation();
 
   const isMobile = !screens.md;
+  const singleLineOperator = operatorGroup(user.role, user.username)?.singleLine === true;
 
   React.useEffect(() => {
     setMobileMenuOpen(false);
@@ -29,7 +30,7 @@ export default function MainLayout() {
     <Layout className="app-shell">
       <Header className="app-header">
         <div className="app-header-brand">
-          {isMobile && (
+          {isMobile && !singleLineOperator && (
             <Button
               type="text"
               icon={<MenuOutlined />}
@@ -58,7 +59,7 @@ export default function MainLayout() {
       </Header>
 
       <Layout className="app-body">
-        {!isMobile && (
+        {!isMobile && !singleLineOperator && (
           <Sider
             collapsible
             collapsed={collapsed}
@@ -77,7 +78,7 @@ export default function MainLayout() {
         </Content>
       </Layout>
 
-      <Drawer
+      {!singleLineOperator && <Drawer
         title="Navigation"
         placement="left"
         width={280}
@@ -86,7 +87,7 @@ export default function MainLayout() {
         styles={{ body: { padding: 0, background: "#001529" } }}
       >
         <Sidebar />
-      </Drawer>
+      </Drawer>}
     </Layout>
   );
 }

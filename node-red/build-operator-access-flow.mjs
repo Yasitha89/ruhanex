@@ -1,13 +1,15 @@
 import fs from 'node:fs';
 import {operatorLines,authorizeOperator,operatorWriteGuard} from './operator-access.mjs';
 import {prepareDowntimeAudit,captureDowntimeBefore} from './downtime-audit.mjs';
+import {patchOperatorUsername} from './operator-username-patch.mjs';
 const directory=new URL('./',import.meta.url),patch=new Map();
 const filename='user-auth-vapid.flow.json';
 const nodes=JSON.parse(fs.readFileSync(new URL(filename,directory),'utf8'));
 for(const n of nodes.filter(n=>n.type==='function'&&n.func.includes('async function authStep'))){
   n.func=n.func.replace(/const roles = \[[^\n]+\];/,"const roles = ['Admin', 'Manager', 'Engineer', 'Line Supervisor', 'Glaze Operator', 'Kiln Operator', 'Keda Operator'];");
   if(!n.func.includes('function operatorLines'))n.func=operatorLines.toString()+'\n'+authorizeOperator.toString()+'\n'+n.func;
-  if(!n.func.includes('if (operatorLines(account.role))'))n.func=n.func.replace("      if (!allowed) return fail(403,", "      if (operatorLines(account.role)) allowed = authorizeOperator(account.role,String(msg.req.headers['x-original-uri']||''),method);\n      if (!allowed) return fail(403,");
+  if(!n.func.includes('if (operatorLines(account.role))'))n.func=n.func.replace("      if (!allowed) return fail(403,", "      if (operatorLines(account.role)) allowed = authorizeOperator(account.role,String(msg.req.headers['x-original-uri']||''),method,account._id);\n      if (!allowed) return fail(403,");
+  Object.assign(n,patchOperatorUsername(n));
   patch.set(n.id,n);
 }
 fs.writeFileSync(new URL(filename,directory),JSON.stringify(nodes,null,2)+'\n');

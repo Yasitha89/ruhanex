@@ -124,7 +124,7 @@ export async function authStep(msg, env, crypto, Buffer, flow) {
       if (account.role === 'Manager') allowed = read || (!adminWrite && (operatingWrite || path === '/api/line-setting' || path === '/api/ai/chat'));
       if (account.role === 'Engineer') allowed = read && (production || ['/api/devices', '/api/getEnergyOverview', '/api/getEnergyMeterData', '/api/getLiveEnergyData', '/api/getHistoricalElectricityData', '/api/getHistoricalEnergyUsage', '/api/getHistoricalEnergyData', '/api/getTemperatureData', '/api/getTemperatureGatewayStatus', '/api/getHistoricalTemperatureData'].includes(path));
       if (account.role === 'Line Supervisor') allowed = (read && (production || path === '/api/getHistoricalEnergyUsage')) || operatingWrite || (method === 'POST' && path === '/api/ai/chat');
-      if (operatorLines(account.role)) allowed = authorizeOperator(account.role,String(msg.req.headers['x-original-uri']||''),method);
+      if (operatorLines(account.role)) allowed = authorizeOperator(account.role,String(msg.req.headers['x-original-uri']||''),method,account._id);
       if (!allowed) return fail(403, 'Your account level does not permit this operation.');
       return finish(204, '', { 'X-Ruhanex-Role': account.role, 'X-Ruhanex-User': account._id });
     }

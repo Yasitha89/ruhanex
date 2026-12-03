@@ -1,0 +1,19 @@
+[
+  {
+    "id": "rx_op_guard_fn",
+    "z": "rx_operator_write_scope",
+    "type": "function",
+    "name": "Check role group and original downtime owner",
+    "func": "function operatorLines(role,username) {\n  const lines={'Glaze Operator':['Glaze Line 1','Glaze Line 2','Glaze Line 3'],'Kiln Operator':['Kiln 1','Kiln 2','Kiln 3'],'Keda Operator':['Keda 1','Keda 2','Keda 3']}[role];\n  if(!lines)return undefined;\n  const match=/^(glaze|kiln|keda)([1-3])$/.exec(String(username||'').trim().toLowerCase());\n  if(!match)return lines;\n  const line=({'glaze':'Glaze Line ','kiln':'Kiln ','keda':'Keda '})[match[1]]+match[2];\n  return lines.includes(line)?[line]:[];\n}\nreturn (function operatorWriteGuard(msg,global) {\n  const lines=operatorLines(msg.req?.headers?.['x-ruhanex-role'],msg.req?.headers?.['x-ruhanex-user']);\n  if(!lines)return [msg,null,null];\n  const fail=()=>{msg.statusCode=403;msg.payload={success:false,error:'This operator account cannot change this line.'};return [null,null,msg];};\n  if(msg.operatorChecked){\n    const row=Array.isArray(msg.payload)?msg.payload[0]:msg.payload;\n    if(!row||!lines.includes(row.line))return fail();\n    msg.payload=msg.operatorBody;delete msg.operatorBody;delete msg.operatorChecked;return [msg,null,null];\n  }\n  const b=msg.req?.body||msg.payload,q=msg.req?.query||{};\n  if(!msg.req?.headers?.['x-ruhanex-user']||!b||!lines.includes(b.line)||q.line!==b.line)return fail();\n  if(b.device&&!lines.includes((global.get('counterConfig')||{})[b.device]?.line))return fail();\n  if(String(msg.req?.url||'').split('?')[0].endsWith('/update-downtime-reason')){\n    if(typeof b.id!=='string'||!b.id)return fail();\n    msg.operatorBody=msg.payload;msg.operatorChecked=true;\n    msg.payload=[{line:b.line,$expr:{$eq:[{$toString:'$_id'},b.id]}}];return [null,msg,null];\n  }\n  return [msg,null,null];\n})(msg,global);",
+    "outputs": 3,
+    "x": 300,
+    "y": 80,
+    "wires": [
+      [],
+      [
+        "rx_op_guard_read"
+      ],
+      []
+    ]
+  }
+]

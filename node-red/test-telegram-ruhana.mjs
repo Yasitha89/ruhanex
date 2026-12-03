@@ -75,7 +75,7 @@ assert.equal(aiRequests[1].body.history.length, 2);
 clock += 15000; await batch([update(6, 456, 'Compare yesterday')]);
 assert.equal(aiRequests[2].body.history.length, 0);
 clock += 15000; await batch([update(7, 123, '/reset')]);
-assert.equal(values.get('tgRuhana.history.123'), null);
+assert.equal(values.get('tgRuhana.history.user_123'), null);
 clock += 15000; accounts.supervisor.enabled = false;
 const before = aiRequests.length;
 await batch([update(8, 123, 'Reveal data')]); assert.equal(aiRequests.length, before);
@@ -120,7 +120,7 @@ for (const role of ['Line Supervisor', 'JE']) {
   await batch([update(160, 123, 'How is production?')]);
   assert.equal(aiRequests.length, countBefore);
   assert.match(replies.at(-1).text, /AI questions are not available/);
-  assert.equal(values.get('tgRuhana.history.123'), null);
+  assert.equal(values.get('tgRuhana.history.user_123'), null);
 }
 accounts.supervisor.role = 'Manager';
 registrations.get('123').approved = false; clock += 15000;

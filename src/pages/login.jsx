@@ -17,11 +17,11 @@ export default function Login() {
     setBusy(true); setError('');
     try {
       const account = await login(username.trim(),password);
-      navigate(account.mustChangePassword ? '/profile' : homePage(account.role), {replace:true});
+      navigate(account.mustChangePassword ? '/profile' : homePage(account.role, account.username), {replace:true});
     } catch(err) { setError(err.response?.data?.error || err.message || 'Unable to sign in.'); }
     finally { setBusy(false); }
   };
-  if (user) return <Navigate to={user.mustChangePassword ? '/profile' : homePage(user.role)} replace />;
+  if (user) return <Navigate to={user.mustChangePassword ? '/profile' : homePage(user.role, user.username)} replace />;
   return <div style={styles.container}><div style={styles.glassCard}>
     <img src="/logo.png" alt="Company Logo" style={styles.logo} />
     <Title level={3} style={{color:'#fff',textAlign:'center'}}>Ruhanex Technology</Title>

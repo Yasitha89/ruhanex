@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {telegramGroupIds} from './telegram-group-tools.mjs';
 
 export function shiftReportTools() {
   const lines = ['Glaze Line 1', 'Glaze Line 3', 'Kiln 1', 'Kiln 2', 'Keda 1', 'Keda 2', 'Keda 3'];
@@ -115,12 +116,19 @@ export function shiftReportStep(msg, env, flow, tools, now = Date.now()) {
   const checkpoint = () => database('reports.updateOne', [{ _id: s.key, runId: s.runId, status: 'sending' }, {
     $set: { [`progress.${s.target._id}`]: s.part, leaseUntil: lease(), updatedAt: new Date(now) },
   }], 'checkpoint');
+  const send = () => {
+    msg.method='POST';msg.url=`https://api.telegram.org/bot${token}/sendMessage`;
+    msg.headers={'Content-Type':'application/json'};msg.requestTimeout=15000;
+    msg.payload=JSON.stringify({chat_id:s.target._id,text:s.report.parts[s.part],parse_mode:'HTML'});
+    s.stage='sent';return [null,msg,null];
+  };
   const recipient = () => {
     while (s.index < s.report.recipients.length) {
       s.target = s.report.recipients[s.index];
       s.part = Number(s.report.progress?.[s.target._id] || 0);
       if (s.part >= s.report.parts.length) { s.index++; continue; }
-      return database('telegram.findOne', [{ _id: s.target._id, approved: true, approvalRevision: s.target.approvalRevision,
+      // Use the same paced lookup branch for group and private recipients.
+      return database('telegram.findOne', [s.target.group ? { _id: s.target._id } : { _id: s.target._id, approved: true, approvalRevision: s.target.approvalRevision,
         ruhanexUsername: s.target.ruhanexUsername }], 'approval');
     }
     return database('reports.updateOne', [{ _id: s.key, runId: s.runId, status: 'sending' }, { $set: { status: 'sent', sentAt: new Date(now), leaseUntil: new Date(0) } }], 'finished');
@@ -137,7 +145,8 @@ export function shiftReportStep(msg, env, flow, tools, now = Date.now()) {
   }
   if (s.stage === 'recipients') {
     if (!Array.isArray(msg.payload) || msg.payload.length > 500) return finish(false, 'Expected at most 500 approved Telegram registrations.');
-    const recipients = msg.payload.filter(r => /^[1-9]\d{0,19}$/.test(r._id) && typeof r.approvalRevision === 'string' && typeof r.ruhanexUsername === 'string');
+    const recipients = [...msg.payload.filter(r => /^[1-9]\d{0,19}$/.test(r._id) && typeof r.approvalRevision === 'string' && typeof r.ruhanexUsername === 'string'),
+      ...telegramGroupIds(env).map(_id=>({_id,group:true}))];
     return database('reports.updateOne', [{ _id: s.key }, { $setOnInsert: { _id: s.key, shiftDate: s.shiftDate, shift: s.shift,
       status: 'pending', leaseUntil: new Date(0), parts: s.parts, recipients, progress: {}, createdAt: new Date(now) } }, { upsert: true }], 'ensured');
   }
@@ -157,6 +166,11 @@ export function shiftReportStep(msg, env, flow, tools, now = Date.now()) {
     s.report = msg.payload; s.index = 0; return recipient();
   }
   if (s.stage === 'approval') {
+    if(s.target.group!==true&&String(env.get('TELEGRAM_GROUP_ONLY')).toLowerCase()==='true'){s.part=s.report.parts.length;return checkpoint();}
+    if(s.target.group===true){
+      if(!telegramGroupIds(env).includes(s.target._id)){s.part=s.report.parts.length;return checkpoint();}
+      return send();
+    }
     if (!msg.payload) { s.part = s.report.parts.length; return checkpoint(); }
     return database('users.findOne', [{ _id: s.target.ruhanexUsername }], 'manager');
   }
@@ -165,10 +179,7 @@ export function shiftReportStep(msg, env, flow, tools, now = Date.now()) {
     if (!user || user.enabled !== true || user.mustChangePassword === true || !['Manager', 'Admin', 'Line Supervisor', 'JE'].includes(user.role) ||
       (user.accountGeneration ?? null) !== s.target.ruhanexAccountGeneration) { s.part = s.report.parts.length; return checkpoint(); }
     // Pace BEFORE this final approval/account check, not after it.
-    msg.method = 'POST'; msg.url = `https://api.telegram.org/bot${token}/sendMessage`;
-    msg.headers = { 'Content-Type': 'application/json' }; msg.requestTimeout = 15000;
-    msg.payload = JSON.stringify({ chat_id: s.target._id, text: s.report.parts[s.part], parse_mode: 'HTML' });
-    s.stage = 'sent'; return [null, msg, null];
+    return send();
   }
   if (s.stage === 'sent') {
     if (msg.statusCode === 200 && msg.payload?.ok === true) s.part++;
@@ -193,7 +204,7 @@ nodes.push({ id: 'rx_shift_report_in', z: tab, type: 'link in', name: 'After com
 fn('rx_shift_report_saved', 'Successful final save → report trigger', "return {shiftReportEvent:'saved',codeWiseTarget:msg.codeWiseTarget,payload:msg.payload};", 1, [['rx_shift_report_step']], 420, 140);
 nodes.push({ id: 'rx_shift_report_tick', z: tab, type: 'inject', name: 'Retry waiting reports every 15 sec', props: [{ p: 'payload' }], payload: '', payloadType: 'date', once: true, onceDelay: 5, repeat: '15', crontab: '', x: 240, y: 230, wires: [['rx_shift_report_step']] });
 nodes.push({ id: 'rx_shift_report_manual', z: tab, type: 'inject', name: 'MANUAL: latest completed shift (real send)', props: [{ p: 'shiftReportEvent', v: 'manual', vt: 'str' }], once: false, onceDelay: 0.1, repeat: '', crontab: '', x: 270, y: 310, wires: [['rx_shift_report_step']] });
-fn('rx_shift_report_step', 'Wait for all lines + deliver report', `const tools = (${shiftReportTools.toString()})();\ntry { return (${shiftReportStep.toString()})(msg, env, flow, tools); } catch { node.error('Shift report failed.',msg); return; }`, 3, [['rx_shift_report_router'], ['rx_shift_report_http'], ['rx_shift_report_debug']], 650, 220);
+fn('rx_shift_report_step', 'Wait for all lines + deliver report', `${telegramGroupIds.toString()}\nconst tools = (${shiftReportTools.toString()})();\ntry { return (${shiftReportStep.toString()})(msg, env, flow, tools); } catch { node.error('Shift report failed.',msg); return; }`, 3, [['rx_shift_report_router'], ['rx_shift_report_http'], ['rx_shift_report_debug']], 650, 220);
 const ops = ['shifts.find', 'telegram.find', 'reports.updateOne', 'reports.findOne', 'telegram.findOne', 'users.findOne'];
 nodes.push({ id: 'rx_shift_report_router', z: tab, type: 'switch', name: 'Shift report database operation', property: 'shiftReportDb', propertyType: 'msg', rules: ops.map(v => ({ t: 'eq', v, vt: 'str' })), outputs: ops.length, checkall: 'true', wires: ops.map((_, i) => [i === 4 ? 'rx_shift_report_pace' : `rx_shift_report_db_${i}`]), x: 950, y: 160 });
 ops.forEach((op, i) => nodes.push({ id: `rx_shift_report_db_${i}`, z: tab, type: 'mongodb4', name: op, clientNode: '8120871193b8f276', mode: 'collection', collection: { shifts: 'shifts', telegram: 'ruhanex_telegram_users', reports: 'ruhanex_telegram_shift_reports', users: 'ruhanex_users' }[op.split('.')[0]], operation: op.split('.')[1], output: 'toArray', maxTimeMS: '15000', handleDocId: false, x: 1250, y: 80 + i * 70, wires: [['rx_shift_report_step']] }));

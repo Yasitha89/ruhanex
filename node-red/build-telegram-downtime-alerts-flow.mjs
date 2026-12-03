@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {telegramGroupIds} from './telegram-group-tools.mjs';
 
 export function downtimeAlertTools() {
   const boundary = ts => {
@@ -79,11 +80,17 @@ export function downtimeAlertStep(msg, env, flow, tools, now = Date.now()) {
   const checkpoint = () => db('events.updateOne', [{ _id: s.eventKey, runId: s.id, status: 'sending' }, {
     $set: { [`processed.${s.target._id}`]: true, leaseUntil: new Date(now + 300000) },
   }], 'checkpoint');
+  const send=()=>{
+    msg.method='POST';msg.url=`https://api.telegram.org/bot${token}/sendMessage`;
+    msg.headers={'Content-Type':'application/json'};msg.requestTimeout=15000;
+    msg.payload=JSON.stringify({chat_id:s.target._id,text:s.delivery.text});
+    s.stage='sent';return [null,msg,null];
+  };
   const recipient = () => {
     while (s.recipientIndex < s.delivery.recipients.length) {
       s.target = s.delivery.recipients[s.recipientIndex++];
       if (s.delivery.processed?.[s.target._id]) continue;
-      return db('telegram.findOne', [{ _id: s.target._id, approved: true, ruhanexUsername: s.target.ruhanexUsername,
+      return db('telegram.findOne', [s.target.group ? { _id: s.target._id } : { _id: s.target._id, approved: true, ruhanexUsername: s.target.ruhanexUsername,
         approvalRevision: s.target.approvalRevision }], 'approval');
     }
     return db('events.updateOne', [{ _id: s.eventKey, runId: s.id, status: 'sending' }, { $set: { status: 'sent', leaseUntil: new Date(0), completedAt: new Date(now) } }], 'completed');
@@ -115,8 +122,9 @@ export function downtimeAlertStep(msg, env, flow, tools, now = Date.now()) {
   }
   if (s.stage === 'recipients') {
     if (!Array.isArray(msg.payload) || msg.payload.length > 500) return finish(false, 'Expected at most 500 approved registrations.');
-    const recipients = msg.payload.filter(r => /^[1-9]\d{0,19}$/.test(r._id) && typeof r.ruhanexUsername === 'string' && typeof r.approvalRevision === 'string')
-      .map(({ _id, ruhanexUsername, ruhanexAccountGeneration, approvalRevision }) => ({ _id, ruhanexUsername, ruhanexAccountGeneration, approvalRevision }));
+    const recipients = [...msg.payload.filter(r => /^[1-9]\d{0,19}$/.test(r._id) && typeof r.ruhanexUsername === 'string' && typeof r.approvalRevision === 'string')
+      .map(({ _id, ruhanexUsername, ruhanexAccountGeneration, approvalRevision }) => ({ _id, ruhanexUsername, ruhanexAccountGeneration, approvalRevision })),
+      ...telegramGroupIds(env).map(_id=>({_id,group:true}))];
     return db('events.updateOne', [{ _id: s.eventKey }, { $setOnInsert: { text: s.text, recipients, processed: {}, status: 'pending',
       leaseUntil: new Date(0), createdAt: new Date(now), device: s.device.device, episodeStart: s.episode.start, bucket: s.bucket } }, { upsert: true }], 'ensured');
   }
@@ -135,6 +143,8 @@ export function downtimeAlertStep(msg, env, flow, tools, now = Date.now()) {
     s.delivery = msg.payload; s.recipientIndex = 0; return recipient();
   }
   if (s.stage === 'approval') {
+    if(s.target.group!==true&&String(env.get('TELEGRAM_GROUP_ONLY')).toLowerCase()==='true')return checkpoint();
+    if(s.target.group===true){if(!telegramGroupIds(env).includes(s.target._id))return checkpoint();return send();}
     if (!msg.payload) return checkpoint();
     return db('users.findOne', [{ _id: s.target.ruhanexUsername }], 'manager');
   }
@@ -142,10 +152,7 @@ export function downtimeAlertStep(msg, env, flow, tools, now = Date.now()) {
     const user = msg.payload;
     if (!user || user.role !== 'Manager' || user.enabled !== true || user.mustChangePassword === true ||
       (user.accountGeneration ?? null) !== s.target.ruhanexAccountGeneration) return checkpoint();
-    msg.method = 'POST'; msg.url = `https://api.telegram.org/bot${token}/sendMessage`;
-    msg.headers = { 'Content-Type': 'application/json' }; msg.requestTimeout = 15000;
-    msg.payload = JSON.stringify({ chat_id: s.target._id, text: s.delivery.text });
-    s.stage = 'sent'; return [null, msg, null];
+    return send();
   }
   if (s.stage === 'sent') {
     if (msg.statusCode === 200 && msg.payload?.ok === true) {
@@ -177,7 +184,7 @@ const tab = 'rx_telegram_downtime_tab';
 const nodes = [{ id: tab, type: 'tab', label: 'Telegram continuous downtime alerts', disabled: false, env: [], info: 'Requires snapshot connector on the actual downtime timer tab. Set DOWNTIME_ALERT_ENABLED=true and TELEGRAM_BOT_TOKEN. Managers only. Read telegram-downtime-alerts.README.md.' }];
 const fn = (id, name, func, outputs, wires, x, y, z = tab) => nodes.push({ id, z, type: 'function', name, func, outputs, wires, x, y, initialize: '', finalize: '', libs: [], noerr: 0 });
 nodes.push({ id: 'rx_dt_in', z: tab, type: 'link in', name: 'Confirmed downtime runtime snapshots', links: [], x: 140, y: 120, wires: [['rx_dt_step']] });
-fn('rx_dt_step', 'Continuous stop + interval/recovery alerts', `const tools=(${downtimeAlertTools.toString()})();\ntry{return (${downtimeAlertStep.toString()})(msg,env,flow,tools);}catch{node.error('Downtime alert failed.',msg);return;}`, 3, [['rx_dt_router'], ['rx_dt_http'], ['rx_dt_debug']], 470, 120);
+fn('rx_dt_step', 'Continuous stop + interval/recovery alerts', `${telegramGroupIds.toString()}\nconst tools=(${downtimeAlertTools.toString()})();\ntry{return (${downtimeAlertStep.toString()})(msg,env,flow,tools);}catch{node.error('Downtime alert failed.',msg);return;}`, 3, [['rx_dt_router'], ['rx_dt_http'], ['rx_dt_debug']], 470, 120);
 const ops = ['stops.find', 'episodes.findOne', 'episodes.updateOne', 'telegram.find', 'events.updateOne', 'events.findOne', 'telegram.findOne', 'users.findOne'];
 nodes.push({ id: 'rx_dt_router', z: tab, type: 'switch', name: 'Downtime alert database operation', property: 'dtDb', propertyType: 'msg', rules: ops.map(v => ({ t: 'eq', v, vt: 'str' })), outputs: ops.length, checkall: 'true', wires: ops.map((_, i) => [i === 6 ? 'rx_dt_pace' : `rx_dt_db_${i}`]), x: 780, y: 120 });
 ops.forEach((op, i) => nodes.push({ id: `rx_dt_db_${i}`, z: tab, type: 'mongodb4', name: op, clientNode: '8120871193b8f276', mode: 'collection', collection: { stops: 'stoppages', episodes: 'ruhanex_telegram_downtime_episodes', events: 'ruhanex_telegram_downtime_events', telegram: 'ruhanex_telegram_users', users: 'ruhanex_users' }[op.split('.')[0]], operation: op.split('.')[1], output: 'toArray', maxTimeMS: '15000', handleDocId: false, x: 1100, y: 80 + i * 65, wires: [['rx_dt_step']] }));

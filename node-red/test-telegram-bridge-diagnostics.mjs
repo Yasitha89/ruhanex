@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {bridgeFailure} from './telegram-bridge-diagnostics.mjs';
+const values=new Map([['tgRuhana.lock',{id:'test'}],['tgRuhana.typing',{}]]);
+const flow={get:k=>values.get(k),set:(k,v)=>values.set(k,v)};
+const env={get:()=>undefined};
+const result=bridgeFailure({tg:{id:'test',stage:'answered'},statusCode:502,error:{source:{id:'rx_tgra_ai_http'},message:'ECONNREFUSED https://secret.example/bot123:secret Bearer secret'}},env,flow);
+assert.equal(result.payload.networkCode,'ECONNREFUSED');
+assert.equal(result.payload.stage,'answered');assert.equal(result.payload.sourceNodeId,'rx_tgra_ai_http');
+assert.equal(result.payload.httpStatus,502);assert(!JSON.stringify(result).includes('secret'));
+assert.equal(values.get('tgRuhana.lock'),null);assert.equal(values.get('tgRuhana.typing'),null);
+assert.equal(bridgeFailure({},env,{get(){throw Error('bad store');}}).payload.contextStoreAvailable,false);
+console.log('PASS: safe diagnostic metadata, secret omission, lock cleanup and invalid context store.');

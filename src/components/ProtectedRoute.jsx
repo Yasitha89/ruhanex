@@ -13,6 +13,6 @@ export default function ProtectedRoute({
   if (error) return <Alert type="error" title={error} action={<Button onClick={retry}>Retry</Button>} />;
   if (!user) return <Navigate to="/" replace />;
   if (user.mustChangePassword && pathname !== "/profile") return <Navigate to="/profile" replace />;
-  if (!canAccessPage(user.role, pathname)) return <Navigate to={homePage(user.role)} replace />;
+  if (!canAccessPage(user.role, pathname, user.username)) return <Navigate to={homePage(user.role, user.username)} replace />;
   return children;
 }
