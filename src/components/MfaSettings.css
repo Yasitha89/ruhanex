@@ -2,8 +2,12 @@
 .mfa-touch-button { min-height: 44px; height: auto; white-space: normal; }
 .mfa-dialog .ant-modal-body { max-height: calc(100dvh - 125px); overflow-y: auto; overflow-x: hidden; }
 .mfa-qr { display: flex; justify-content: center; margin: 16px 0; }
-.mfa-manual-key { padding: 12px; background: #f5f7fa; border-radius: 8px; overflow-wrap: anywhere; }
-.mfa-manual-key code { font-size: 16px; white-space: normal; word-break: break-all; }
+.mfa-manual-key { padding: 12px; background: #edf3fa; color: #172b4d; border: 1px solid #a9bdd5; border-radius: 8px; overflow-wrap: anywhere; }
+.mfa-manual-key .ant-typography,
+.mfa-manual-key .ant-typography code { color: #172b4d; }
+.mfa-manual-key code { background: transparent; border: 0; font-size: 16px; font-weight: 600; white-space: normal; word-break: break-all; }
+.mfa-manual-key .ant-typography-copy { color: #0050b3; }
+.mfa-manual-key .ant-typography-copy:hover { color: #003a8c; }
 .mfa-recovery-codes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
 .mfa-recovery-codes code { padding: 10px 8px; border: 1px solid #d9e2ed; border-radius: 6px; background: #f5f7fa; color: #172b4d; font-size: 13px; text-align: center; user-select: all; overflow-wrap: anywhere; }
 .mfa-login-form .ant-form-item-label > label { color: #e2e8f0; }
