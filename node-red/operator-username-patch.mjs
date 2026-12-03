@@ -9,7 +9,8 @@ export function patchOperatorUsername(node) {
     if(!pattern.test(n.func))throw Error('Missing operator helper '+name+' in '+n.id);
     n.func=n.func.replace(pattern,()=>fn.toString());
   }
-  n.func=n.func.replaceAll("authorizeOperator(account.role,String(msg.req.headers['x-original-uri']||''),method)","authorizeOperator(account.role,String(msg.req.headers['x-original-uri']||''),method,account._id)");
+  const scopeCall=/authorizeOperator\(\s*account\.role\s*,\s*String\(\s*msg\.req\.headers\['x-original-uri'\]\s*\|\|\s*''\s*\)\s*,\s*method(?:\s*,\s*account\._id)?\s*\)/g;
+  n.func=n.func.replace(scopeCall,"authorizeOperator(account.role,String(msg.req.headers['x-original-uri']||''),method,account._id)");
   if(!n.func.includes("authorizeOperator(account.role,String(msg.req.headers['x-original-uri']||''),method,account._id)"))throw Error('Missing authenticated operator scope call in '+n.id);
   new Function('msg','env','global','Buffer','flow','node',n.func);
   return n;

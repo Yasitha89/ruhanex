@@ -1,5 +1,5 @@
 import axios from "axios";
-import { API_BASE_URL } from "./constants";
+import { API_BASE_URL } from "./constants.js";
 
 const api = axios.create({ baseURL: API_BASE_URL, withCredentials: true, timeout: 20000, headers: { "X-Ruhanex-Request": "1" } });
 async function request(method, path, body) {
@@ -8,6 +8,10 @@ async function request(method, path, body) {
   return data;
 }
 export const loginUser = (username, password) => request("post", "/login", { username, password });
+export const verifyMfaLogin = (values) => request('post', '/mfa/login', values);
+export const getMfaStatus = () => request('get', '/mfa/status');
+export const beginMfaSetup = (values) => request('post', '/mfa/setup', values);
+export const confirmMfaSetup = (values) => request('post', '/mfa/confirm', values);
 export const getSession = () => request("get", "/me");
 export const logoutUser = () => request("post", "/logout");
 export const changePassword = (currentPassword, newPassword) => request("post", "/password", { currentPassword, newPassword });
