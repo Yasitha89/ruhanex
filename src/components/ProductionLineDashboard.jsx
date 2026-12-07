@@ -136,6 +136,7 @@ export default function ProductionLineDashboard({ line, title = line, operatorVi
   const canDownloadExcel = !operatorView && canExportProduction(user?.role);
   const canModifyProduction = canEditProduction(user?.role);
   const quality = /^Keda [123]$/.test(line);
+  const showQualityTrend = line === 'Keda 2' || line === 'Keda 3';
   const [sizeModalOpen, setSizeModalOpen] = useState(false);
   const [gradeReview, setGradeReview] = useState(null);
   const [gradeReviewSaving, setGradeReviewSaving] = useState(false);
@@ -1322,7 +1323,7 @@ export default function ProductionLineDashboard({ line, title = line, operatorVi
           )}
           <Col xs={24} xl={quality ? 11 : 12}>
             <div className="production-analysis-panel">
-              {line === 'Keda 2' ? <>
+              {showQualityTrend ? <>
                 <div className="production-panel-heading">
                   <strong>Shift Quality Trend ({selectedShift}, {selectedDate.format('DD MMM YYYY')})</strong>
                 </div>
@@ -1372,7 +1373,7 @@ export default function ProductionLineDashboard({ line, title = line, operatorVi
           </Col>
         </Row>
 
-        {line === 'Keda 2' && (
+        {showQualityTrend && (
           <div className="production-analysis-panel" style={{ marginTop: 12 }}>
             <div className="production-panel-heading">
               <strong>Current Shift Downtime ({selectedShift})</strong>
