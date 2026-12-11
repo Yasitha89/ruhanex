@@ -1,0 +1,245 @@
+[
+  {
+    "id": "rx_glaze_backfill_tab",
+    "type": "tab",
+    "label": "Manual Glaze 1 code-wise repair",
+    "disabled": false,
+    "info": "Preview first; apply updates only the existing 2026-12-10 / 14-22 Glaze Line 1 shift. No scheduled injects or Telegram links."
+  },
+  {
+    "id": "rx_gbf_preview",
+    "type": "inject",
+    "z": "rx_glaze_backfill_tab",
+    "name": "PREVIEW only — Glaze 1, 10 Dec, 14-22",
+    "props": [
+      {
+        "p": "backfillApply",
+        "v": "false",
+        "vt": "bool"
+      }
+    ],
+    "repeat": "",
+    "once": false,
+    "onceDelay": 0.1,
+    "x": 280,
+    "y": 100,
+    "wires": [
+      [
+        "rx_gbf_lookup"
+      ]
+    ]
+  },
+  {
+    "id": "rx_gbf_apply",
+    "type": "inject",
+    "z": "rx_glaze_backfill_tab",
+    "name": "APPLY SAVE — Glaze 1, 10 Dec, 14-22",
+    "props": [
+      {
+        "p": "backfillApply",
+        "v": "true",
+        "vt": "bool"
+      }
+    ],
+    "repeat": "",
+    "once": false,
+    "onceDelay": 0.1,
+    "x": 280,
+    "y": 160,
+    "wires": [
+      [
+        "rx_gbf_lookup"
+      ]
+    ]
+  },
+  {
+    "id": "rx_gbf_lookup",
+    "type": "function",
+    "z": "rx_glaze_backfill_tab",
+    "name": "Find the one saved shift",
+    "func": "return (function backfillLookup(msg) {\n  msg.backfillApply=msg.backfillApply===true;\n  msg.backfillIdentity={device:'RX-CNT-1001',line:'Glaze Line 1',date:'2026-12-10',shift:'14-22'};\n  const t=msg.backfillIdentity;\n  msg.payload=[{'lineStats.device':t.device,'lineStats.lineName':t.line,'lineStats.shiftDate':t.date,'lineStats.shift':t.shift},{limit:2}];\n  return msg;\n})(msg);",
+    "outputs": 1,
+    "x": 600,
+    "y": 100,
+    "wires": [
+      [
+        "rx_gbf_mongo_read"
+      ]
+    ]
+  },
+  {
+    "id": "rx_gbf_mongo_read",
+    "type": "mongodb4",
+    "z": "rx_glaze_backfill_tab",
+    "clientNode": "8120871193b8f276",
+    "mode": "collection",
+    "collection": "shifts",
+    "operation": "find",
+    "output": "toArray",
+    "maxTimeMS": "15000",
+    "handleDocId": false,
+    "name": "Read existing shift (no insert)",
+    "x": 870,
+    "y": 100,
+    "wires": [
+      [
+        "rx_gbf_query"
+      ]
+    ]
+  },
+  {
+    "id": "rx_gbf_query",
+    "type": "function",
+    "z": "rx_glaze_backfill_tab",
+    "name": "Validate document / query original tile events",
+    "func": "return (function backfillQuery(msg) {\n  if(!Array.isArray(msg.payload)||msg.payload.length!==1)throw Error('Expected exactly one saved Glaze Line 1 shift. Nothing written.');\n  const doc=msg.payload[0],s=doc.lineStats;\n  const from=Date.parse(s.shiftStart),to=Date.parse(s.shiftEnd);\n  if(!Number.isFinite(from)||!Number.isFinite(to)||to<=from||to>Date.now())throw Error('Invalid or unfinished shift interval.');\n  if(!Number.isSafeInteger(s.tileCount)||s.tileCount<0)throw Error('Invalid saved shift tile count.');\n  if(Array.isArray(s.codeWiseProduction)&&s.codeWiseProduction.length)throw Error('Code-wise production already exists. Nothing overwritten.');\n  if(s.codeWiseProduction!=null&&!Array.isArray(s.codeWiseProduction))throw Error('Unexpected existing code-wise data. Nothing overwritten.');\n  msg.backfillDocument=doc;\n  msg.codeWiseTarget={device:s.device,line:s.lineName,shift:s.shift,shiftDate:s.shiftDate,fromTime:s.shiftStart,toTime:s.shiftEnd};\n  const q=v=>JSON.stringify(String(v));\n  msg.query=`from(bucket:\"RCLH\") |> range(start:time(v:${q(s.shiftStart)}),stop:time(v:${q(s.shiftEnd)})) |> filter(fn:(r)=>r._measurement==\"tile_events\" and r._field==\"shift_count\" and r.device==${q(s.device)} and r.shift==${q(s.shift)} and r.shiftDate==${q(s.shiftDate)}) |> group(columns:[\"device\",\"shift\",\"shiftDate\"]) |> sort(columns:[\"_time\"]) |> keep(columns:[\"_time\",\"_value\",\"designCode\",\"tileSize\",\"productionRunId\",\"productionRunStartTime\"])`;\n  delete msg.payload;return msg;\n})(msg);",
+    "outputs": 1,
+    "x": 1190,
+    "y": 100,
+    "wires": [
+      [
+        "rx_gbf_influx"
+      ]
+    ]
+  },
+  {
+    "id": "rx_gbf_influx",
+    "type": "influxdb in",
+    "z": "rx_glaze_backfill_tab",
+    "influxdb": "eef122fda5340dac",
+    "name": "Read completed Glaze shift tile_events",
+    "query": "",
+    "rawOutput": false,
+    "precision": "",
+    "retentionPolicy": "",
+    "org": "Ruhanex",
+    "x": 340,
+    "y": 260,
+    "wires": [
+      [
+        "rx_gbf_calculate"
+      ]
+    ]
+  },
+  {
+    "id": "rx_gbf_calculate",
+    "type": "function",
+    "z": "rx_glaze_backfill_tab",
+    "name": "Validate events / rebuild code-wise production",
+    "func": "msg=(function validateBackfillRows(msg) {\n  if(!Array.isArray(msg.payload)||!msg.payload.length)throw Error('No Influx tile events returned. Nothing written.');\n  const s=msg.backfillDocument.lineStats,from=Date.parse(s.shiftStart),to=Date.parse(s.shiftEnd);\n  const rows=msg.payload.map(row=>({...row,tileSize:String(row.tileSize||'').toLowerCase().replace(/×/g,'x').replace(/\\s+/g,'')}))\n    .sort((a,b)=>Date.parse(a._time)-Date.parse(b._time));\n  let previous=0,lastCount=null;\n  const accepted=[];\n  const diagnostics={rawRows:rows.length,usedRows:0,ignoredRollbacks:0,expectedTileCount:s.tileCount,maxCount:0,lastRecordedCount:null,rollbackExamples:[]};\n  msg.backfillDiagnostics=diagnostics;\n  for(const row of rows){\n    const time=Date.parse(row._time),count=Number(row._value);\n    if(!Number.isFinite(time)||time<from||time>=to)throw Error(`Invalid/out-of-shift timestamp ${String(row._time)}. Nothing written.`);\n    if(row._value==null||row._value===''||!Number.isSafeInteger(count)||count<0)throw Error(`Invalid counter value at ${String(row._time)}. Nothing written.`);\n    lastCount=count;diagnostics.lastRecordedCount=count;\n    if(count<previous){\n      diagnostics.ignoredRollbacks++;\n      if(diagnostics.rollbackExamples.length<10)diagnostics.rollbackExamples.push({time:new Date(time).toISOString(),previousCount:previous,receivedCount:count});\n      if(msg.backfillIgnoreRollbacks!==true)throw Error(`Counter moved backwards at ${String(row._time)}: ${previous} -> ${count}. Nothing written. See diagnostics; a reset cannot be assumed stale.`);\n      continue;\n    }\n    if(count>previous){\n      if(typeof row.designCode!=='string'||!row.designCode.trim()||row.designCode.trim().toLowerCase()==='unknown')throw Error('Design metadata missing on produced tiles. Nothing guessed.');\n      const size=/^(\\d+(?:\\.\\d+)?)x(\\d+(?:\\.\\d+)?)$/.exec(row.tileSize);\n      if(!size||Number(size[1])<=0||Number(size[2])<=0)throw Error('Tile-size metadata missing on produced tiles. Nothing guessed.');\n    }\n    previous=count;\n    diagnostics.maxCount=previous;accepted.push(row);diagnostics.usedRows=accepted.length;\n  }\n  if(previous!==s.tileCount||lastCount!==s.tileCount)throw Error(`Influx maximum ${previous}, last reading ${lastCount}, saved shift count ${s.tileCount} do not agree. Nothing written.`);\n  msg.backfillRowCount=rows.length;msg.payload=accepted;return msg;\n})(msg);\n// Original calculations are scoped separately to preserve their early returns and local variables.\nlet stageMessage = msg;\n// Stage 1: Calculate Code-wise Production\nstageMessage = (function(msg) {\nconst rows = (Array.isArray(msg.payload) ? msg.payload : [])\n    .filter(row => Number.isFinite(Number(row?._value)))\n    .sort((a, b) => {\n        const ta = new Date(a?._time || 0).getTime();\n        const tb = new Date(b?._time || 0).getTime();\n        return ta - tb;\n    });\n\nconst target = msg.codeWiseTarget;\n\nif (!target) {\n    node.error(\"Code-wise target identity was lost\", msg);\n    return null;\n}\n\nfunction round(v, n = 2) {\n    const p = 10 ** n;\n    return Math.round((Number(v || 0) + Number.EPSILON) * p) / p;\n}\n\nfunction tileAreaM2(size) {\n    const d = String(size || \"\")\n        .toLowerCase()\n        .replace(/\\s+/g, \"\")\n        .split(\"x\")\n        .map(Number);\n\n    if (\n        d.length !== 2 ||\n        !d.every(v => Number.isFinite(v) && v > 0)\n    ) {\n        return 0;\n    }\n\n    return (d[0] * d[1]) / 10000;\n}\n\nfunction cleanText(value, fallback) {\n    const text = String(value ?? \"\").trim();\n    return text || fallback;\n}\n\nfunction isoTime(value) {\n    if (value === undefined || value === null || value === \"\") return null;\n    const ms = new Date(value).getTime();\n    return Number.isFinite(ms) ? new Date(ms).toISOString() : null;\n}\n\nconst aggregateMap = new Map();\nconst timeline = [];\n\nlet previousShiftCount = 0;\nlet ignoredRollbacks = 0;\nlet activeRun = null;\n\nfor (const row of rows) {\n    const currentShiftCount = Number(row._value);\n    const delta = currentShiftCount - previousShiftCount;\n\n    // Keep the last valid cumulative value if a lower/stale value\n    // appears. This prevents the next valid row creating a spike.\n    if (!Number.isFinite(delta) || delta < 0) {\n        ignoredRollbacks += 1;\n\n        node.warn(\n            \"Completed-shift shift_count rollback ignored: \" +\n            \"previous=\" + previousShiftCount +\n            \", current=\" + currentShiftCount +\n            \", time=\" + String(row?._time || \"\")\n        );\n\n        continue;\n    }\n\n    previousShiftCount = currentShiftCount;\n\n    if (delta === 0) {\n        continue;\n    }\n\n    const designCode = cleanText(row.designCode, \"Unknown\");\n    const tileSize = cleanText(row.tileSize, \"Unknown\");\n    const producedAt = isoTime(row._time);\n    const production = delta * tileAreaM2(tileSize);\n\n    // Prefer immutable tags written alongside each counter event.\n    // Without these tags, a global setting read at shift end cannot\n    // determine which earlier run produced a tile before a changeover.\n    let productionRunId = cleanText(row.productionRunId, \"\") || null;\n    let productionRunStartTime = isoTime(row.productionRunStartTime);\n    let runIdSource = productionRunId ? \"influx-event\" : \"unresolved\";\n\n    // Conservative fallback for legacy telemetry: only associate a row\n    // with the end-of-shift run if the event is on/after its start AND\n    // its tile size agrees. Do not guess the earlier production run.\n    const fallbackStart = isoTime(target.productionRunStartTimeAtShiftEnd);\n    const fallbackId = target.productionRunIdAtShiftEnd || null;\n    if (!productionRunId && fallbackId && fallbackStart &&\n        producedAt && Date.parse(producedAt) >= Date.parse(fallbackStart)) {\n        const settings = global.get(\"lineSettings\") || {};\n        const ls = settings[target.line] || settings[String(target.line || \"\").toLowerCase()] || {};\n        if (String(ls.tileSize || \"\").trim() === tileSize &&\n            String(ls.productionRunId || \"\") === String(fallbackId)) {\n            productionRunId = String(fallbackId);\n            productionRunStartTime = fallbackStart;\n            runIdSource = \"shift-end-fallback\";\n        }\n    }\n\n    const key = JSON.stringify([designCode, tileSize, productionRunId, productionRunStartTime]);\n\n    // ----------------------------------------------------------\n    // AGGREGATED TOTAL PER DESIGN CODE + TILE SIZE\n    // sequence records when this design was first produced.\n    // ----------------------------------------------------------\n    const aggregate = aggregateMap.get(key) || {\n        sequence: aggregateMap.size + 1,\n        designCode,\n        tileSize,\n        productionRunId,\n        productionRunStartTime,\n        runIdSource,\n        firstProducedAt: producedAt,\n        lastProducedAt: producedAt,\n        tileCount: 0,\n        production: 0\n    };\n\n    if (!aggregate.firstProducedAt && producedAt) {\n        aggregate.firstProducedAt = producedAt;\n    }\n\n    if (producedAt) {\n        aggregate.lastProducedAt = producedAt;\n    }\n\n    aggregate.tileCount += delta;\n    aggregate.production += production;\n    aggregateMap.set(key, aggregate);\n\n    // ----------------------------------------------------------\n    // CHRONOLOGICAL PRODUCTION RUNS\n    // A -> B -> A is saved as three separate timeline entries.\n    // ----------------------------------------------------------\n    if (!activeRun || activeRun.key !== key) {\n        activeRun = {\n            key,\n            sequence: timeline.length + 1,\n            designCode,\n            tileSize,\n            productionRunId,\n            productionRunStartTime,\n            runIdSource,\n            startTime: producedAt,\n            endTime: producedAt,\n            tileCount: 0,\n            production: 0\n        };\n\n        timeline.push(activeRun);\n    }\n\n    if (!activeRun.startTime && producedAt) {\n        activeRun.startTime = producedAt;\n    }\n\n    if (producedAt) {\n        activeRun.endTime = producedAt;\n    }\n\n    activeRun.tileCount += delta;\n    activeRun.production += production;\n}\n\n// Unique design-code totals, ordered by first production time.\nmsg.codeWiseProduction = [...aggregateMap.values()]\n    .map(item => ({\n        sequence: item.sequence,\n        designCode: item.designCode,\n        tileSize: item.tileSize,\n        productionRunId: item.productionRunId,\n        productionRunStartTime: item.productionRunStartTime,\n        runIdSource: item.runIdSource,\n        firstProducedAt: item.firstProducedAt,\n        lastProducedAt: item.lastProducedAt,\n        tileCount: Math.round(item.tileCount),\n        production: round(item.production)\n    }))\n    .sort((a, b) => a.sequence - b.sequence);\n\n// Every chronological production run. Use this array for a chart\n// where the left side is the first run and the right side is the last.\nmsg.codeWiseProductionTimeline = timeline\n    .map(({key, ...item}) => ({\n        ...item,\n        tileCount: Math.round(item.tileCount),\n        production: round(item.production)\n    }))\n    .sort((a, b) => a.sequence - b.sequence);\n\nconst calculatedTileCount = msg.codeWiseProduction.reduce(\n    (sum, item) => sum + Number(item.tileCount || 0),\n    0\n);\n\nnode.status({\n    fill: ignoredRollbacks > 0 ? \"yellow\" : \"green\",\n    shape: ignoredRollbacks > 0 ? \"ring\" : \"dot\",\n    text:\n        rows.length + \" rows -> \" +\n        msg.codeWiseProduction.length + \" codes, \" +\n        msg.codeWiseProductionTimeline.length + \" runs, \" +\n        calculatedTileCount + \" tiles\"\n});\n\nreturn msg;\n})(stageMessage);\nif (stageMessage == null) return null;\n// Stage 2: Build Shift Code-wise Update\nstageMessage = (function(msg) {\n// const target = msg.codeWiseTarget;\n\n// if (!target || !target.device || !target.shift || !target.shiftDate) {\n//     node.error(\"Cannot update shift: codeWiseTarget is invalid\", msg);\n//     return null;\n// }\n\n// msg.collection = \"shifts\";\n// msg.mode = \"collection\";\n// msg.operation = \"updateOne\";\n\n// msg.payload = [\n//     {\n//         \"lineStats.device\": target.device,\n//         \"lineStats.shift\": target.shift,\n//         \"lineStats.shiftDate\": target.shiftDate\n//     },\n//     {\n//         $set: {\n//             // Aggregated unique design totals in first-produced order.\n//             \"lineStats.codeWiseProduction\":\n//                 Array.isArray(msg.codeWiseProduction)\n//                     ? msg.codeWiseProduction\n//                     : [],\n\n//             // Complete run order. This preserves A -> B -> A.\n//             \"lineStats.codeWiseProductionTimeline\":\n//                 Array.isArray(msg.codeWiseProductionTimeline)\n//                     ? msg.codeWiseProductionTimeline\n//                     : [],\n\n//             \"lineStats.codeWiseUpdatedAt\": new Date().toISOString()\n//         }\n//     }\n// ];\n\n// return msg;\n\nconst target = msg.codeWiseTarget;\n\nif (!target || !target.device || !target.shift || !target.shiftDate) {\n    node.error(\"Cannot update shift: codeWiseTarget is invalid\", msg);\n    return null;\n}\n\nconst codeWise = Array.isArray(msg.codeWiseProduction)\n    ? msg.codeWiseProduction\n    : [];\n\nconst timeline = Array.isArray(msg.codeWiseProductionTimeline)\n    ? msg.codeWiseProductionTimeline\n    : [];\n\nfunction round(value, decimals = 2) {\n    const p = 10 ** decimals;\n    return Math.round((value + Number.EPSILON) * p) / p;\n}\n\nfunction normalizeSize(value) {\n    return String(value ?? \"\")\n        .trim()\n        .toLowerCase()\n        .replace(/\\s+/g, \"\")\n        .replace(/×/g, \"x\");\n}\n\nfunction tileAreaM2(size) {\n    const dimensions = size.split(\"x\").map(Number);\n\n    if (\n        dimensions.length !== 2 ||\n        !dimensions.every(n => Number.isFinite(n) && n > 0)\n    ) {\n        return null;\n    }\n\n    // Dimensions are in centimetres.\n    return dimensions[0] * dimensions[1] / 10000;\n}\n\nconst sizes = new Map();\n\nfor (const row of codeWise) {\n    const tileSize = normalizeSize(row.tileSize);\n    const tileCount = Number(row.tileCount);\n    const area = tileAreaM2(tileSize);\n\n    if (\n        area === null ||\n        !Number.isFinite(tileCount) ||\n        tileCount < 0\n    ) {\n        node.error(\n            \"Cannot calculate size-wise production: invalid tile size/count\",\n            msg\n        );\n        return null;\n    }\n\n    if (!sizes.has(tileSize)) {\n        sizes.set(tileSize, {\n            tileSize,\n            tileCount: 0,\n            production: 0,\n            productionUnit: \"m²\"\n        });\n    }\n\n    const item = sizes.get(tileSize);\n\n    item.tileCount += tileCount;\n    item.production += tileCount * area;\n}\n\nconst sizeWiseProduction = [...sizes.values()].map(item => ({\n    ...item,\n    production: round(item.production)\n}));\n\n// Calculate the total before rounding individual size totals.\nconst totalProduction = round(\n    [...sizes.values()].reduce(\n        (sum, item) => sum + item.production,\n        0\n    )\n);\n\nconst tileSizes = sizeWiseProduction.map(item => item.tileSize);\nconst updatedAt = new Date().toISOString();\n\nmsg.collection = \"shifts\";\nmsg.mode = \"collection\";\nmsg.operation = \"updateOne\";\n\nmsg.payload = [\n    {\n        \"lineStats.device\": target.device,\n        \"lineStats.shift\": target.shift,\n        \"lineStats.shiftDate\": target.shiftDate\n    },\n    {\n        $set: {\n            \"lineStats.codeWiseProduction\": codeWise,\n            \"lineStats.codeWiseProductionTimeline\": timeline,\n            \"lineStats.sizeWiseProduction\": sizeWiseProduction,\n\n            // All sizes produced during this shift.\n            \"lineStats.tileSizes\": tileSizes,\n            \"lineStats.multipleTileSizes\": tileSizes.length > 1,\n\n            // Correct total m² using each size's actual count.\n            \"lineStats.production\": totalProduction,\n            \"lineStats.productionUnit\": \"m²\",\n\n            \"lineStats.codeWiseUpdatedAt\": updatedAt\n        }\n    }\n];\n\nreturn msg;\n})(stageMessage);\nif (stageMessage == null) return null;\n\nreturn stageMessage;",
+    "outputs": 1,
+    "x": 750,
+    "y": 260,
+    "wires": [
+      [
+        "rx_gbf_finish"
+      ]
+    ]
+  },
+  {
+    "id": "rx_gbf_finish",
+    "type": "function",
+    "z": "rx_glaze_backfill_tab",
+    "name": "Preview or guarded _id update",
+    "func": "return (function finishBackfillCalculation(msg) {\n  const doc=msg.backfillDocument,s=doc.lineStats,set=msg.payload?.[1]?.$set;\n  if(!set)throw Error('Code-wise calculation did not produce an update.');\n  const codes=set['lineStats.codeWiseProduction'],timeline=set['lineStats.codeWiseProductionTimeline'];\n  if(!Array.isArray(codes)||!codes.length)throw Error('No code-wise production calculated. Nothing written.');\n  const count=codes.reduce((n,r)=>n+r.tileCount,0),production=Number(set['lineStats.production']);\n  if(count!==s.tileCount||!Number.isFinite(production)||s.production==null||!Number.isFinite(Number(s.production))||Math.abs(production-Number(s.production))>0.011)throw Error('Calculated totals do not match the saved shift. Nothing written.');\n  const fields={};\n  for(const key of ['codeWiseProduction','codeWiseProductionTimeline','sizeWiseProduction','tileSizes','multipleTileSizes','codeWiseUpdatedAt'])fields['lineStats.'+key]=set['lineStats.'+key];\n  fields['lineStats.codeWiseBackfill']={at:new Date().toISOString(),source:'manual-tile-events-backfill',rows:msg.backfillRowCount,ignoredRollbacks:msg.backfillDiagnostics?.ignoredRollbacks||0};\n  msg.backfillPreview={saved:false,mode:msg.backfillApply?'apply':'preview',shiftId:String(doc._id),...msg.backfillIdentity,\n    influxRows:msg.backfillRowCount,tileCount:count,productionSqm:production,codeWiseProduction:codes,timelineRuns:timeline.length,\n    diagnostics:msg.backfillDiagnostics,warning:msg.backfillDiagnostics?.ignoredRollbacks?'Lower counter readings were explicitly ignored. Verify they are stale readings, not a real counter reset, before applying.':null};\n  if(!msg.backfillApply)return [null,{payload:msg.backfillPreview}];\n  msg.payload=[{_id:doc._id,'lineStats.device':s.device,'lineStats.shiftDate':s.shiftDate,'lineStats.shift':s.shift,\n    'lineStats.tileCount':s.tileCount,'lineStats.production':s.production,'lineStats.updatedAt':s.updatedAt,\n    $or:[{'lineStats.codeWiseProduction':{$exists:false}},{'lineStats.codeWiseProduction':{$size:0}}]},{$set:fields}];\n  return [msg,null];\n})(msg);",
+    "outputs": 2,
+    "x": 1140,
+    "y": 260,
+    "wires": [
+      [
+        "rx_gbf_mongo_write"
+      ],
+      [
+        "rx_gbf_debug"
+      ]
+    ]
+  },
+  {
+    "id": "rx_gbf_mongo_write",
+    "type": "mongodb4",
+    "z": "rx_glaze_backfill_tab",
+    "clientNode": "8120871193b8f276",
+    "mode": "collection",
+    "collection": "shifts",
+    "operation": "updateOne",
+    "output": "toArray",
+    "maxTimeMS": "15000",
+    "handleDocId": false,
+    "name": "Update existing shift by _id — no upsert",
+    "x": 420,
+    "y": 390,
+    "wires": [
+      [
+        "rx_gbf_saved"
+      ]
+    ]
+  },
+  {
+    "id": "rx_gbf_saved",
+    "type": "function",
+    "z": "rx_glaze_backfill_tab",
+    "name": "Require matchedCount = 1",
+    "func": "return (function backfillSaved(msg) {\n  if(msg.payload?.acknowledged!==true||msg.payload.matchedCount!==1)throw Error('Shift changed or no longer needs backfill. No matching document updated. Preview again.');\n  return {payload:{...msg.backfillPreview,saved:true,message:'Existing shift code-wise production repaired. No new shift document or Telegram report created.'}};\n})(msg);",
+    "outputs": 1,
+    "x": 790,
+    "y": 390,
+    "wires": [
+      [
+        "rx_gbf_debug"
+      ]
+    ]
+  },
+  {
+    "id": "rx_gbf_debug",
+    "type": "debug",
+    "z": "rx_glaze_backfill_tab",
+    "name": "Manual Glaze backfill result",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "x": 1490,
+    "y": 320,
+    "wires": []
+  },
+  {
+    "id": "rx_gbf_catch",
+    "type": "catch",
+    "z": "rx_glaze_backfill_tab",
+    "name": "Backfill stopped — no automatic retry",
+    "scope": [
+      "rx_gbf_lookup",
+      "rx_gbf_mongo_read",
+      "rx_gbf_query",
+      "rx_gbf_influx",
+      "rx_gbf_calculate",
+      "rx_gbf_finish",
+      "rx_gbf_mongo_write",
+      "rx_gbf_saved"
+    ],
+    "uncaught": false,
+    "x": 400,
+    "y": 500,
+    "wires": [
+      [
+        "rx_gbf_error"
+      ]
+    ]
+  },
+  {
+    "id": "rx_gbf_error",
+    "type": "function",
+    "z": "rx_glaze_backfill_tab",
+    "name": "Show bounded validation failure",
+    "func": "const source=String(msg.error?.source?.id||'');const own=['rx_gbf_lookup','rx_gbf_query','rx_gbf_calculate','rx_gbf_finish','rx_gbf_saved'].includes(source);return {payload:{saved:false,stage:msg.error?.source?.name||'unknown',error:own?String(msg.error?.message||'Validation failed').slice(0,240):'Database/Influx request failed. Check connections and permissions.',diagnostics:msg.backfillDiagnostics||null}};",
+    "outputs": 1,
+    "x": 880,
+    "y": 500,
+    "wires": [
+      [
+        "rx_gbf_debug"
+      ]
+    ]
+  }
+]

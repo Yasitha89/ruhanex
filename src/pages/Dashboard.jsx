@@ -35,6 +35,10 @@ const { Title, Text } = Typography;
 
 const SORTED_LINES = ["Keda 1", "Keda 2", "Keda 3"];
 const GREEN_LINES = ["Glaze Line 1", "Glaze Line 2", "Glaze Line 3"];
+const CODE_PRODUCTION_GROUPS = [
+  { key: 'green', name: 'Green tile', lines: GREEN_LINES, color: '#0891b2' },
+  { key: 'sorted', name: 'Sorted tile', lines: SORTED_LINES, color: '#db2777' },
+];
 const OVERVIEW_LINES = [...SORTED_LINES, ...GREEN_LINES, "Kiln 1", "Kiln 2", "Kiln 3"];
 
 const LINE_ROUTES = {
@@ -314,7 +318,7 @@ export default function Dashboard() {
     // Live cards need frequent updates. Monthly/energy data do not.
     const liveTimer = window.setInterval(() => loadLiveData(false), 10000);
     const energyTimer = window.setInterval(loadEnergyData, 60000);
-    const monthlyTimer = window.setInterval(loadMonthlyData, 300000);
+    const monthlyTimer = window.setInterval(loadMonthlyData, 60000);
 
     return () => {
       window.clearInterval(liveTimer);
@@ -682,21 +686,12 @@ export default function Dashboard() {
       </Row>
 
       <Row gutter={[10, 10]} className="overview-code-production-row">
-        <Col xs={24} xl={12}>
+        <Col span={24}>
           <CodeProductionChart
-            title="Sorted Production by Design Code"
+            title="Monthly Green and Sorted Production by Design Code"
             monthly={data?.monthly}
-            lines={SORTED_LINES}
-            colors={["#be185d", "#db2777", "#ec4899"]}
-            monthLabel={dayjs(month).format("MMMM YYYY")}
-          />
-        </Col>
-        <Col xs={24} xl={12}>
-          <CodeProductionChart
-            title="Green Tile Production by Design Code"
-            monthly={data?.monthly}
-            lines={GREEN_LINES}
-            colors={["#0e7490", "#0891b2", "#06b6d4"]}
+            groups={CODE_PRODUCTION_GROUPS}
+            live={data?.live}
             monthLabel={dayjs(month).format("MMMM YYYY")}
           />
         </Col>

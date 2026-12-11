@@ -1,0 +1,41 @@
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import {codewiseAfterSave,codewiseRetryScan,codewiseClaim,codewiseQuery,codewiseCalculate,codewiseQualityFallback,codewiseSaved,codewiseFailure} from './reliable-codewise-runtime.mjs';
+if(!process.argv[2])throw Error('Supply attached current code-wise flow.');
+const original=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
+const nodes=structuredClone(original.filter(n=>!['mongodb4-client','influxdb','global-config'].includes(n.type)));
+const find=id=>{const n=nodes.find(n=>n.id===id);assert(n,'Missing '+id);return n;};
+const tab=find('bcc24442e31d89f7').z,mongo=find('ba29ac1848fbe345');
+const fn=(id,name,func,wires,x,y)=>{
+  let n=nodes.find(n=>n.id===id);
+  if(!n){n={id,type:'function',z:tab};nodes.push(n);}
+  Object.assign(n,{name,func,outputs:wires.length,wires,x,y});return n;
+};
+fn('bcc24442e31d89f7','Build Code-wise Query AFTER Save',`return (${codewiseAfterSave.toString()})(msg);`,[['rx_cwr_read']],500,2800);
+nodes.push({...mongo,id:'rx_cwr_read',z:tab,name:'Find exact saved shift / pending scans',collection:'shifts',operation:'find',maxTimeMS:'15000',x:840,y:2800,wires:[['rx_cwr_claim']]});
+fn('rx_cwr_claim','Claim each saved shift with a durable lease',`return (${codewiseClaim.toString()})(msg);`,[['rx_cwr_claim_db']],1200,2800);
+nodes.push({...mongo,id:'rx_cwr_claim_db',z:tab,name:'Mark pending / acquire lease',collection:'shifts',operation:'updateOne',maxTimeMS:'15000',x:440,y:2920,wires:[['rx_cwr_query']]});
+fn('rx_cwr_query','Validate lease and query stored shift interval',`return (${codewiseQuery.toString()})(msg);`,[['8d8d89dbe7cbcd40']],840,2920);
+const influx=find('8d8d89dbe7cbcd40');influx.x=1230;influx.y=2920;influx.wires=[['85a523bda9c0fac9']];
+fn('85a523bda9c0fac9','Calculate validated code-wise production / Keda quality only',`return (${codewiseCalculate.toString()})(msg,global);`,[['ba29ac1848fbe345'],['876a02919c9535bb'],['5c7d2ed7ab32e198']],720,3040);
+const attach=find('5c7d2ed7ab32e198');
+attach.func=`if(!msg.directQualityTarget?.sensor&&msg.directQualityTarget?.status!=='assumed')return (${codewiseQualityFallback.toString()})(msg);\n`+attach.func;
+fn('5ea9f19941f2c4c9','Quality failed: retain production and retry quality separately',`return (${codewiseQualityFallback.toString()})(msg);`,[['ba29ac1848fbe345']],1230,3260);
+mongo.wires=[['rx_cwr_ack']];
+fn('rx_cwr_ack','Confirm saved before debug / Telegram trigger',`return (${codewiseSaved.toString()})(msg);`,[['5164809ae95a44b7','rx_shift_report_after_save_link']],1250,3400);
+nodes.push({id:'rx_cwr_tick',type:'inject',z:tab,name:'Reconcile missing code-wise production every minute',props:[],repeat:'60',once:true,onceDelay:20,x:440,y:3520,wires:[['rx_cwr_scan']]});
+fn('rx_cwr_scan','Find missing / failed completed shift enrichments',`return (${codewiseRetryScan.toString()})(msg);`,[['rx_cwr_read']],900,3520);
+nodes.push({id:'rx_cwr_catch',type:'catch',z:tab,name:'Persist code-wise failure for automatic retry',scope:['bcc24442e31d89f7','rx_cwr_read','rx_cwr_claim','rx_cwr_claim_db','rx_cwr_query','8d8d89dbe7cbcd40','85a523bda9c0fac9','5ea9f19941f2c4c9','ba29ac1848fbe345','rx_cwr_ack','rx_cwr_scan'],uncaught:false,x:470,y:3640,wires:[['rx_cwr_failure']]});
+fn('rx_cwr_failure','Record bounded error and retry backoff',`return (${codewiseFailure.toString()})(msg);`,[['rx_cwr_failure_db'],['rx_cwr_debug']],950,3640);
+nodes.push({...mongo,id:'rx_cwr_failure_db',z:tab,name:'Save retry status / release owned lease',collection:'shifts',operation:'updateOne',maxTimeMS:'15000',x:440,y:3760,wires:[['rx_cwr_failure_done']]});
+fn('rx_cwr_failure_done','Retry status saved',"return {payload:{...msg.codeWiseFailure,retryStatusSaved:msg.payload?.acknowledged===true&&msg.payload.matchedCount===1}};",[['rx_cwr_debug']],920,3760);
+nodes.push({id:'rx_cwr_debug',type:'debug',z:tab,name:'Code-wise reconciliation result',active:true,tosidebar:true,console:false,complete:'payload',targetType:'msg',x:1400,y:3700,wires:[]});
+nodes.push({id:'rx_cwr_record_catch',type:'catch',z:tab,name:'Retry-status database failure (no loop)',scope:['rx_cwr_failure','rx_cwr_failure_db','rx_cwr_failure_done'],uncaught:false,x:450,y:3880,wires:[['rx_cwr_record_error']]});
+fn('rx_cwr_record_error','Lease expiry allows later recovery',"return {payload:{saved:false,error:'Cannot persist retry status. Check MongoDB. The existing lease expires within five minutes; scanning can then retry.'}};",[['rx_cwr_debug']],1010,3880);
+nodes.push({id:'rx_cwr_note',type:'comment',z:tab,name:'Glaze/kiln save independently of quality; read reliable-codewise.README.md',info:'Replaces the existing AFTER Save enrichment branch. Scans existing saved shifts; does not insert new shift documents. Validation failures are retried with backoff. Protect the original upstream shift-save flow separately.',x:760,y:2740,wires:[]});
+const ids=new Set(nodes.map(n=>n.id));assert.equal(ids.size,nodes.length);
+for(const n of nodes){if(n.type==='function')new Function('msg','global','node','env','flow',n.func);for(const wire of n.wires||[])for(const id of wire)assert(ids.has(id),'Missing wire '+id);}
+const before=new Map(original.map(n=>[n.id,n]));
+fs.writeFileSync(new URL('./reliable-codewise.complete.flow.json',import.meta.url),JSON.stringify(nodes,null,2)+'\n');
+fs.writeFileSync(new URL('./reliable-codewise.patch.flow.json',import.meta.url),JSON.stringify(nodes.filter(n=>JSON.stringify(before.get(n.id))!==JSON.stringify(n)),null,2)+'\n');
+console.log('Generated reliable code-wise complete selection and patch; existing IDs retained and no connection credentials exported.');

@@ -136,7 +136,7 @@ export default function ProductionLineDashboard({ line, title = line, operatorVi
   const canDownloadExcel = !operatorView && canExportProduction(user?.role);
   const canModifyProduction = canEditProduction(user?.role);
   const quality = /^Keda [123]$/.test(line);
-  const showQualityTrend = line === 'Keda 2' || line === 'Keda 3';
+  const showQualityTrend = quality;
   const [sizeModalOpen, setSizeModalOpen] = useState(false);
   const [gradeReview, setGradeReview] = useState(null);
   const [gradeReviewSaving, setGradeReviewSaving] = useState(false);
