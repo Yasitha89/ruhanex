@@ -1,5 +1,5 @@
 import axios from "axios";
-import { API_BASE_URL } from "./constants";
+import { API_BASE_URL } from "./constants.js";
 
 // const api = axios.create({
 //   baseURL: "http://34.235.63.22:1880"
@@ -8,6 +8,20 @@ const api = axios.create({
   withCredentials: true,
   baseURL: API_BASE_URL,
 });
+
+async function getMaximumDemand(period, signal) {
+  const { data } = await api.get('/api/production/today-maximum-demand', { signal, timeout: 30000,
+    ...(period === 'month' ? { params: { period: 'month' } } : {}) });
+  if (data?.success !== true || typeof data.available !== 'boolean' || !/^\d{4}-\d{2}-\d{2}$/.test(data.date || '')) throw new Error('Invalid maximum demand response.');
+  if (data.available && (typeof data.maximumAverageKva !== 'number' || !Number.isFinite(data.maximumAverageKva) || data.maximumAverageKva < 0 ||
+      !Number.isFinite(Date.parse(data.maximumInterval?.from)) || !Number.isFinite(Date.parse(data.maximumInterval?.to)) ||
+      Date.parse(data.maximumInterval.to) - Date.parse(data.maximumInterval.from) !== 900000)) throw new Error('Invalid maximum demand value or interval.');
+  if (period === 'month' && (data.period !== 'month' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(data.month || ''))) throw new Error('Invalid monthly maximum demand response.');
+  return data;
+}
+
+export const getTodayMaximumDemand = signal => getMaximumDemand('today', signal);
+export const getMonthlyMaximumDemand = signal => getMaximumDemand('month', signal);
 
 export const getEnergyMeterData = async ({ panel, deviceId }) => {
   try {
@@ -89,6 +103,8 @@ export const getHistoricalEnergyUsage = async ({
   interval,
   dailyStart,
   dailyEnd,
+  signal,
+  timeout,
 }) => {
   const hasMeters = Array.isArray(meters) && meters.length > 0;
   const hasMultipleDeviceIds = Array.isArray(deviceIds) && deviceIds.length > 0;
@@ -150,7 +166,7 @@ export const getHistoricalEnergyUsage = async ({
     params.device_id = deviceId;
   }
 
-  const response = await api.get("/api/getHistoricalEnergyUsage", { params });
+  const response = await api.get("/api/getHistoricalEnergyUsage", { params, signal, ...(timeout ? { timeout } : {}) });
 
   return response.data;
 };

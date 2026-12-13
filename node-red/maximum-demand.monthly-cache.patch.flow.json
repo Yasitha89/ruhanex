@@ -1,0 +1,141 @@
+[
+  {
+    "id": "rx_tmd_prepare",
+    "type": "function",
+    "z": "rx_today_demand_tab",
+    "name": "Authorize / today / completed quarter-hours",
+    "func": "const outputs=(function prepareTodayDemand(msg, now = Date.now(), internal = false) {\n  const headers=msg.req?.headers||{};\n  const fail=(status,error)=>{msg.statusCode=status;msg.headers={'Content-Type':'application/json','Cache-Control':'no-store'};msg.payload={success:false,error};return [null,msg];};\n  if(!internal&&!headers['x-ruhanex-user'])return fail(401,'Sign in to view energy demand.');\n  if(!internal&&!['Admin','Manager','Engineer'].includes(headers['x-ruhanex-role']))return fail(403,'Energy overview access required.');\n  const offset=330*60000,minute=60000,quarter=15*minute;\n  const date=new Date(now+offset).toISOString().slice(0,10),period=internal?'month':msg.req?.query?.period||'today';\n  if(!['today','month'].includes(period))return fail(400,'period must be today or month.');\n  const from=Date.parse((period==='month'?date.slice(0,7)+'-01':date)+'T00:00:00+05:30');\n  if(msg.req?.query?.date!=null&&msg.req.query.date!==date)return fail(400,'This endpoint calculates today only in Asia/Colombo.');\n  const completedTo=from+Math.floor((now-from)/quarter)*quarter;\n  msg.demandToday={date,period,from,now,completedTo};\n  if(completedTo===from){msg.payload=[];return [null,msg];}\n  // Mean P/Q for each one-minute interval, timestamped at interval START.\n  msg.query=`from(bucket:\"energy_monitoring\")\n |> range(start:time(v:${JSON.stringify(new Date(from).toISOString())}),stop:time(v:${JSON.stringify(new Date(completedTo).toISOString())}))\n |> filter(fn:(r)=>r._measurement==\"energy_data\" and r.panel==\"ATS1\" and (r.device_id==\"1\" or r.device_id==\"3\" or r.device_id==\"5\") and (r._field==\"active_power_kw\" or r._field==\"reactive_power_kvar\"))\n |> group(columns:[\"panel\",\"device_id\",\"_field\"])\n |> aggregateWindow(every:1m,fn:mean,createEmpty:false,timeSrc:\"_start\")\n |> group(columns:[\"panel\",\"device_id\"])\n |> pivot(rowKey:[\"_time\"],columnKey:[\"_field\"],valueColumn:\"_value\")\n |> keep(columns:[\"_time\",\"panel\",\"device_id\",\"active_power_kw\",\"reactive_power_kvar\"])\n |> group(columns:[])\n |> sort(columns:[\"_time\",\"device_id\"])`;\n  if(period==='month'){\n    // Reduce inside Influx: return <=31*96 quarter-hour rows, not 130k meter/minutes.\n    const boundary=msg.query.indexOf(' |> keep(columns:');\n    msg.query='import \"math\"\\n'+msg.query.slice(0,boundary)+`\n |> filter(fn:(r)=>exists r.active_power_kw and exists r.reactive_power_kvar)\n |> group(columns:[\"_time\"])\n |> reduce(identity:{meters:0,kw:0.0,kvar:0.0},fn:(r,accumulator)=>({meters:accumulator.meters+1,kw:accumulator.kw+float(v:r.active_power_kw),kvar:accumulator.kvar+float(v:r.reactive_power_kvar)}))\n |> filter(fn:(r)=>r.meters==3)\n |> map(fn:(r)=>({_time:r._time,kva:math.sqrt(x:r.kw*r.kw+r.kvar*r.kvar),kw:r.kw,kvar:r.kvar}))\n |> group(columns:[])\n |> window(every:15m,createEmpty:false)\n |> reduce(identity:{validMinutes:0,kvaSum:0.0,kwSum:0.0,kvarSum:0.0},fn:(r,accumulator)=>({validMinutes:accumulator.validMinutes+1,kvaSum:accumulator.kvaSum+r.kva,kwSum:accumulator.kwSum+r.kw,kvarSum:accumulator.kvarSum+r.kvar}))\n |> map(fn:(r)=>({intervalStart:r._start,intervalEnd:r._stop,validMinutes:r.validMinutes,averageKva:r.kvaSum/float(v:r.validMinutes),averageKw:r.kwSum/float(v:r.validMinutes),averageKvar:r.kvarSum/float(v:r.validMinutes)}))\n |> group(columns:[])\n |> sort(columns:[\"intervalStart\"])`;\n  }\n  delete msg.payload;return [msg,null];\n})(msg);\nconst candidate=outputs[0]||outputs[1];\nif(candidate?.demandToday?.period==='month')return [null,(function readMonthlyDemandCache(msg, flow, now = Date.now()) {\n  const month=new Date(now+330*60000).toISOString().slice(0,7);\n  const cached=flow.get('cebMonthlyMaximumDemand'),busy=flow.get('cebMonthlyDemandJob');\n  delete msg.query;delete msg.demandToday;\n  msg.headers={'Content-Type':'application/json','Cache-Control':'no-store'};\n  if(!cached||cached.month!==month||cached.version!==1){\n    msg.statusCode=503;msg.headers['Retry-After']='30';\n    msg.payload={success:false,error:'Monthly maximum demand is being prepared. Retry shortly.',refreshing:Boolean(busy),period:'month',month};return msg;\n  }\n  const age=Math.max(0,now-cached.calculatedAt);\n  msg.statusCode=200;msg.payload={...cached.result,cache:{cached:true,calculatedAt:new Date(cached.calculatedAt).toISOString(),ageSeconds:Math.floor(age/1000),stale:age>1200000,refreshing:Boolean(busy),refreshIntervalMinutes:15,lastRefreshFailed:Boolean(flow.get('cebMonthlyDemandLastError'))}};\n  return msg;\n})(candidate,flow)];\nreturn outputs;",
+    "outputs": 2,
+    "x": 560,
+    "y": 160,
+    "wires": [
+      [
+        "rx_tmd_influx"
+      ],
+      [
+        "rx_tmd_format"
+      ]
+    ]
+  },
+  {
+    "id": "rx_md_tick",
+    "type": "inject",
+    "z": "rx_today_demand_tab",
+    "name": "Refresh monthly demand every 15 minutes",
+    "props": [],
+    "repeat": "900",
+    "once": true,
+    "onceDelay": 20,
+    "x": 240,
+    "y": 520,
+    "wires": [
+      [
+        "rx_md_begin"
+      ]
+    ]
+  },
+  {
+    "id": "rx_md_begin",
+    "type": "function",
+    "z": "rx_today_demand_tab",
+    "name": "One background monthly job / no overlapping queries",
+    "initialize": "flow.set('cebMonthlyDemandJob',null);",
+    "func": "const claimed=(function claimMonthlyDemandJob(msg, flow, now = Date.now()) {\n  if(flow.get('cebMonthlyDemandJob'))return [null,{payload:{updated:false,reason:'A monthly demand calculation is already running.'}}];\n  const token=`${now}:${msg._msgid||Math.random().toString(36).slice(2)}`;\n  flow.set('cebMonthlyDemandJob',{token,startedAt:now});\n  msg.monthlyDemandJobToken=token;return [msg,null];\n})(msg,flow);\nif(!claimed[0])return [null,null,claimed[1]];\nconst prepared=(function prepareTodayDemand(msg, now = Date.now(), internal = false) {\n  const headers=msg.req?.headers||{};\n  const fail=(status,error)=>{msg.statusCode=status;msg.headers={'Content-Type':'application/json','Cache-Control':'no-store'};msg.payload={success:false,error};return [null,msg];};\n  if(!internal&&!headers['x-ruhanex-user'])return fail(401,'Sign in to view energy demand.');\n  if(!internal&&!['Admin','Manager','Engineer'].includes(headers['x-ruhanex-role']))return fail(403,'Energy overview access required.');\n  const offset=330*60000,minute=60000,quarter=15*minute;\n  const date=new Date(now+offset).toISOString().slice(0,10),period=internal?'month':msg.req?.query?.period||'today';\n  if(!['today','month'].includes(period))return fail(400,'period must be today or month.');\n  const from=Date.parse((period==='month'?date.slice(0,7)+'-01':date)+'T00:00:00+05:30');\n  if(msg.req?.query?.date!=null&&msg.req.query.date!==date)return fail(400,'This endpoint calculates today only in Asia/Colombo.');\n  const completedTo=from+Math.floor((now-from)/quarter)*quarter;\n  msg.demandToday={date,period,from,now,completedTo};\n  if(completedTo===from){msg.payload=[];return [null,msg];}\n  // Mean P/Q for each one-minute interval, timestamped at interval START.\n  msg.query=`from(bucket:\"energy_monitoring\")\n |> range(start:time(v:${JSON.stringify(new Date(from).toISOString())}),stop:time(v:${JSON.stringify(new Date(completedTo).toISOString())}))\n |> filter(fn:(r)=>r._measurement==\"energy_data\" and r.panel==\"ATS1\" and (r.device_id==\"1\" or r.device_id==\"3\" or r.device_id==\"5\") and (r._field==\"active_power_kw\" or r._field==\"reactive_power_kvar\"))\n |> group(columns:[\"panel\",\"device_id\",\"_field\"])\n |> aggregateWindow(every:1m,fn:mean,createEmpty:false,timeSrc:\"_start\")\n |> group(columns:[\"panel\",\"device_id\"])\n |> pivot(rowKey:[\"_time\"],columnKey:[\"_field\"],valueColumn:\"_value\")\n |> keep(columns:[\"_time\",\"panel\",\"device_id\",\"active_power_kw\",\"reactive_power_kvar\"])\n |> group(columns:[])\n |> sort(columns:[\"_time\",\"device_id\"])`;\n  if(period==='month'){\n    // Reduce inside Influx: return <=31*96 quarter-hour rows, not 130k meter/minutes.\n    const boundary=msg.query.indexOf(' |> keep(columns:');\n    msg.query='import \"math\"\\n'+msg.query.slice(0,boundary)+`\n |> filter(fn:(r)=>exists r.active_power_kw and exists r.reactive_power_kvar)\n |> group(columns:[\"_time\"])\n |> reduce(identity:{meters:0,kw:0.0,kvar:0.0},fn:(r,accumulator)=>({meters:accumulator.meters+1,kw:accumulator.kw+float(v:r.active_power_kw),kvar:accumulator.kvar+float(v:r.reactive_power_kvar)}))\n |> filter(fn:(r)=>r.meters==3)\n |> map(fn:(r)=>({_time:r._time,kva:math.sqrt(x:r.kw*r.kw+r.kvar*r.kvar),kw:r.kw,kvar:r.kvar}))\n |> group(columns:[])\n |> window(every:15m,createEmpty:false)\n |> reduce(identity:{validMinutes:0,kvaSum:0.0,kwSum:0.0,kvarSum:0.0},fn:(r,accumulator)=>({validMinutes:accumulator.validMinutes+1,kvaSum:accumulator.kvaSum+r.kva,kwSum:accumulator.kwSum+r.kw,kvarSum:accumulator.kvarSum+r.kvar}))\n |> map(fn:(r)=>({intervalStart:r._start,intervalEnd:r._stop,validMinutes:r.validMinutes,averageKva:r.kvaSum/float(v:r.validMinutes),averageKw:r.kwSum/float(v:r.validMinutes),averageKvar:r.kvarSum/float(v:r.validMinutes)}))\n |> group(columns:[])\n |> sort(columns:[\"intervalStart\"])`;\n  }\n  delete msg.payload;return [msg,null];\n})(claimed[0],Date.now(),true);\nreturn [prepared[0],prepared[1],null];",
+    "outputs": 3,
+    "x": 670,
+    "y": 520,
+    "wires": [
+      [
+        "rx_md_influx"
+      ],
+      [
+        "rx_md_save"
+      ],
+      [
+        "rx_md_debug"
+      ]
+    ]
+  },
+  {
+    "id": "rx_md_influx",
+    "type": "influxdb in",
+    "z": "rx_today_demand_tab",
+    "name": "Background monthly combined 15-minute demand",
+    "influxdb": "eef122fda5340dac",
+    "org": "Ruhanex",
+    "query": "",
+    "rawOutput": false,
+    "precision": "",
+    "retentionPolicy": "",
+    "x": 1100,
+    "y": 520,
+    "wires": [
+      [
+        "rx_md_save"
+      ]
+    ]
+  },
+  {
+    "id": "rx_md_save",
+    "type": "function",
+    "z": "rx_today_demand_tab",
+    "name": "Save monthly maximum to flow context",
+    "func": "msg=(function formatMonthlyDemand(msg) {\n  const meta=msg.demandToday,quarter=900000,round=v=>Math.round((v+Number.EPSILON)*100)/100;\n  if(!meta||meta.period!=='month'||!Array.isArray(msg.payload)||msg.payload.length>2976)throw Error('Invalid monthly demand result.');\n  const byStart=new Map();let invalidRows=0;\n  for(const row of msg.payload){\n    const from=Date.parse(row.intervalStart),to=Date.parse(row.intervalEnd);\n    if(!Number.isFinite(from)||to-from!==quarter||from<meta.from||to>meta.completedTo||(from-meta.from)%quarter!==0)throw Error('Invalid monthly demand interval.');\n    if(byStart.has(from))throw Error('Duplicate monthly demand interval.');\n    if(!Number.isInteger(row.validMinutes)||row.validMinutes<1||row.validMinutes>15)throw Error('Invalid monthly demand coverage.');\n    byStart.set(from,row);\n  }\n  const intervals=[];let maximum=null;\n  for(let start=meta.from;start<meta.completedTo;start+=quarter){\n    const row=byStart.get(start);\n    const finite=row&&['averageKva','averageKw','averageKvar'].every(k=>typeof row[k]==='number'&&Number.isFinite(row[k]))&&row.averageKva>=0;\n    if(row&&!finite)invalidRows++;\n    const complete=Boolean(row&&row.validMinutes===15&&finite);\n    const item={from:new Date(start).toISOString(),to:new Date(start+quarter).toISOString(),\n      averageKva:complete?round(row.averageKva):null,averageKw:complete?round(row.averageKw):null,averageKvar:complete?round(row.averageKvar):null,\n      validMinutes:row?.validMinutes||0,complete};\n    intervals.push(item);\n    if(complete&&(!maximum||row.averageKva>maximum.raw))maximum={raw:row.averageKva,item};\n  }\n  const valid=intervals.filter(i=>i.complete).length;\n  msg.statusCode=200;msg.headers={'Content-Type':'application/json','Cache-Control':'no-store'};\n  msg.payload={success:true,period:'month',date:meta.date,month:meta.date.slice(0,7),timezone:'Asia/Colombo',panel:'ATS1',deviceIds:[1,3,5],unit:'kVA',\n    requestedPeriod:{from:new Date(meta.from).toISOString(),to:new Date(meta.now).toISOString()},evaluatedThrough:new Date(meta.completedTo).toISOString(),intervalMinutes:15,\n    available:maximum!==null,maximumAverageKva:maximum?maximum.item.averageKva:null,maximumInterval:maximum?{from:maximum.item.from,to:maximum.item.to}:null,\n    label:'Monitored monthly 15-minute maximum demand',\n    method:'Mean of 15 aligned minute-level combined kVA estimates derived from summed one-minute mean kW/kVAr on ATS1 meters 1,3,5. Same method as today; maximum over the month, not sum of daily maxima.',\n    coverage:{completedIntervals:intervals.length,validIntervals:valid,excludedIntervals:intervals.length-valid,invalidRows,complete:intervals.length>0&&valid===intervals.length},\n    ongoingIntervalExcluded:{from:new Date(meta.completedTo).toISOString(),to:new Date(meta.now).toISOString()},\n    warnings:['Only complete 15-minute intervals with P/Q from all three meters in each minute are eligible. Missing telemetry is not zero.',\n      'This is a monitored estimate based on one-minute averages, not verified continuous sampling or confirmed CEB billing demand.'],intervals,asOf:new Date(meta.now).toISOString()};\n  delete msg.demandToday;return msg;\n})(msg);\nreturn (function saveMonthlyDemandCache(msg, flow, now = Date.now()) {\n  const job=flow.get('cebMonthlyDemandJob');\n  if(!job||job.token!==msg.monthlyDemandJobToken)return null;\n  if(msg.payload?.success!==true||msg.payload.period!=='month')throw Error('Invalid monthly demand snapshot.');\n  // Save only the calculated JSON result; never store HTTP request objects or credentials.\n  const {intervals,...summary}=msg.payload;\n  flow.set('cebMonthlyMaximumDemand',{version:1,month:msg.payload.month,calculatedAt:now,result:JSON.parse(JSON.stringify({...summary,intervalCount:intervals?.length||0}))});\n  flow.set('cebMonthlyDemandLastError',null);flow.set('cebMonthlyDemandJob',null);\n  return {payload:{updated:true,month:msg.payload.month,maximumAverageKva:msg.payload.maximumAverageKva,calculatedAt:new Date(now).toISOString()}};\n})(msg,flow);",
+    "outputs": 1,
+    "x": 1060,
+    "y": 640,
+    "wires": [
+      [
+        "rx_md_debug"
+      ]
+    ]
+  },
+  {
+    "id": "rx_md_catch",
+    "type": "catch",
+    "z": "rx_today_demand_tab",
+    "name": "Monthly background refresh failed",
+    "scope": [
+      "rx_md_begin",
+      "rx_md_influx",
+      "rx_md_save"
+    ],
+    "uncaught": false,
+    "x": 300,
+    "y": 740,
+    "wires": [
+      [
+        "rx_md_error"
+      ]
+    ]
+  },
+  {
+    "id": "rx_md_error",
+    "type": "function",
+    "z": "rx_today_demand_tab",
+    "name": "Release job / retain previous cached monthly result",
+    "func": "return (function failMonthlyDemandJob(msg, flow, now = Date.now()) {\n  const job=flow.get('cebMonthlyDemandJob');\n  if(job?.token===msg.monthlyDemandJobToken){flow.set('cebMonthlyDemandJob',null);flow.set('cebMonthlyDemandLastError',{at:now,stage:String(msg.error?.source?.name||'unknown')});}\n  return {payload:{updated:false,error:'Monthly demand refresh failed; previous cached result retained.',stage:String(msg.error?.source?.name||'unknown')}};\n})(msg,flow);",
+    "outputs": 1,
+    "x": 760,
+    "y": 740,
+    "wires": [
+      [
+        "rx_md_debug"
+      ]
+    ]
+  },
+  {
+    "id": "rx_md_debug",
+    "type": "debug",
+    "z": "rx_today_demand_tab",
+    "name": "Monthly demand cache refresh status",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "x": 1330,
+    "y": 720,
+    "wires": []
+  }
+]

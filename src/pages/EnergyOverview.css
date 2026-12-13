@@ -42,12 +42,24 @@
   color: rgba(0, 0, 0, 0.45);
   margin-top: -6px;
 }
+.energy-maximum-demand { max-width: 280px; margin: 14px auto 0; padding: 14px 12px; border: 1px solid #e1eaf5; border-radius: 10px; background: #f8fbff; text-align: center; }
+.energy-demand-heading { font-size: 12px; font-weight: 600; color: #52647b; display: flex; justify-content: center; align-items: center; gap: 7px; }
+.energy-demand-value { margin-top: 5px; color: #102544; font-size: 26px; font-weight: 700; line-height: 1.4; }
+.energy-demand-value small { font-size: 14px; font-weight: 500; }
+.energy-demand-time { font-size: 13px; color: #334155; }
+.energy-demand-caption { margin-top: 3px; font-size: 11px; color: #8190a3; }
+.energy-demand-today { margin-top: 9px; padding-top: 8px; border-top: 1px solid #e1eaf5; color: #687b91; font-size: 11px; line-height: 1.6; }
+.energy-demand-today strong { font-weight: 600; color: #52647b; }
 
 .energy-mini-grid {
   display: grid;
   grid-template-columns: repeat(5, minmax(145px, 1fr));
   min-height: 210px;
 }
+.energy-mini-grid.energy-mini-grid-ceb { grid-template-columns: repeat(3, minmax(145px, 1fr)); }
+.energy-month-tariff-card { grid-column: auto; }
+.energy-mini-grid-ceb .energy-month-tariff-card { border-top: 1px solid #f0f0f0; }
+.energy-month-tariff-caption { text-align: center; color: #64748b; font-size: 11px; margin-top: 3px; }
 
 .energy-mini-card {
   min-width: 0;
@@ -137,6 +149,7 @@
 }
 
 @media (max-width: 1200px) {
+  .energy-mini-grid-ceb .energy-month-tariff-card { grid-column: auto; }
   .energy-mini-grid {
     grid-template-columns: repeat(3, minmax(160px, 1fr));
   }
@@ -166,6 +179,7 @@
 }
 
 @media (max-width: 700px) {
+  .energy-mini-grid.energy-mini-grid-ceb { grid-template-columns: repeat(2, minmax(130px, 1fr)); }
   .energy-overview-header {
     flex-direction: column;
   }
@@ -200,6 +214,7 @@
 }
 
 @media (max-width: 480px) {
+  .energy-mini-grid.energy-mini-grid-ceb { grid-template-columns: minmax(0, 1fr); }
   .energy-mini-grid {
     grid-template-columns: 1fr;
   }

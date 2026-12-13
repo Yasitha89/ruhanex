@@ -187,6 +187,8 @@ import { Empty, Skeleton, Tooltip as AntTooltip } from "antd";
 import { WarningOutlined } from "@ant-design/icons";
 import ReactECharts from "echarts-for-react";
 import { formatColomboApiTime } from "../utils/energyTime";
+import { completedHourlyAverage } from '../utils/energyHourlyAverage';
+import { completedMonthlyAverage } from '../utils/energyMonthlyAverage';
 
 // ============================================================
 // DISPLAY UNIT
@@ -429,6 +431,10 @@ export default function EnergyOverviewMiniChart({
   loading = false,
   error = "",
   forceUnit,
+  showAverage = false,
+  completedHoursOnly = false,
+  completedMonthsOnly = false,
+  averageAsOf,
 }) {
   // ==========================================================
   // COMBINE MULTIPLE DEVICES FIRST
@@ -471,6 +477,12 @@ export default function EnergyOverviewMiniChart({
 
     return getEnergyDisplayUnit(total);
   }, [total, forceUnit]);
+
+  const hourlyAverage = useMemo(() => completedHoursOnly ? completedHourlyAverage(combinedData, averageAsOf) : null,
+    [combinedData, completedHoursOnly, averageAsOf]);
+  const monthlyAverage = useMemo(() => completedMonthsOnly ? completedMonthlyAverage(data, averageAsOf) : null,
+    [data, completedMonthsOnly, averageAsOf]);
+  const restrictedAverage = completedHoursOnly ? hourlyAverage : completedMonthsOnly ? monthlyAverage : null;
 
   // ==========================================================
   // ECHART OPTION
@@ -592,6 +604,15 @@ export default function EnergyOverviewMiniChart({
 
           barMaxWidth: 12,
 
+          markLine: showAverage && combinedData.length && (!(completedHoursOnly || completedMonthsOnly) || restrictedAverage !== null) ? {
+            symbol: 'none',
+            lineStyle: { type: 'dotted', color: '#64748b', width: 1.5 },
+            label: { show: true, position: 'insideEndTop', fontSize: 9, color: '#64748b',
+              formatter: params => `Avg ${Number(params.value).toLocaleString('en-US', { maximumFractionDigits: displayUnit.decimals })} ${displayUnit.unit}` },
+            data: completedHoursOnly || completedMonthsOnly ? [{ yAxis: restrictedAverage / displayUnit.divisor, name: completedMonthsOnly ? 'Average of eligible completed months' : 'Average of completed hours' }]
+              : [{ type: 'average', name: 'Average of available daily bars' }],
+          } : undefined,
+
           itemStyle: {
             borderRadius: [5, 5, 1, 1],
 
@@ -633,7 +654,7 @@ export default function EnergyOverviewMiniChart({
       ],
     }),
 
-    [combinedData, displayUnit, interval],
+    [combinedData, displayUnit, interval, showAverage, completedHoursOnly, completedMonthsOnly, restrictedAverage],
   );
 
   // ==========================================================

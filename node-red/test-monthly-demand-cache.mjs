@@ -1,0 +1,27 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {claimMonthlyDemandJob,saveMonthlyDemandCache,readMonthlyDemandCache,failMonthlyDemandJob} from './monthly-demand-cache-runtime.mjs';
+const now=Date.parse('2026-12-13T12:00:00+05:30'),state=new Map(),flow={get:k=>state.get(k),set:(k,v)=>state.set(k,v)};
+assert.equal(readMonthlyDemandCache({},flow,now).statusCode,503);
+const first=claimMonthlyDemandJob({_msgid:'job1'},flow,now)[0];assert(first);
+assert.equal(claimMonthlyDemandJob({_msgid:'job2'},flow,now)[0],null);
+assert.equal(readMonthlyDemandCache({},flow,now).payload.refreshing,true);
+const snapshot={success:true,period:'month',month:'2026-12',date:'2026-12-13',maximumAverageKva:750,intervals:[]};
+first.payload=snapshot;assert.equal(saveMonthlyDemandCache(first,flow,now).payload.updated,true);assert.equal(flow.get('cebMonthlyDemandJob'),null);
+snapshot.maximumAverageKva=999;assert.equal(flow.get('cebMonthlyMaximumDemand').result.maximumAverageKva,750,'Snapshot must be isolated from later message edits');
+assert.equal(flow.get('cebMonthlyMaximumDemand').result.intervals,undefined,'Only the compact summary should be cached');
+let response=readMonthlyDemandCache({query:'expensive',demandToday:{}},flow,now+1000);assert.equal(response.statusCode,200);assert.equal(response.payload.maximumAverageKva,750);assert.equal(response.query,undefined);assert.equal(response.demandToday,undefined);assert.equal(response.payload.cache.ageSeconds,1);
+const job=claimMonthlyDemandJob({_msgid:'job3'},flow,now+900000)[0];
+assert.equal(readMonthlyDemandCache({},flow,now+900000).payload.cache.refreshing,true);
+job.error={source:{name:'Influx query'}};failMonthlyDemandJob(job,flow,now+950000);assert.equal(flow.get('cebMonthlyDemandJob'),null);assert.equal(readMonthlyDemandCache({},flow,now+950000).payload.maximumAverageKva,750);assert.equal(readMonthlyDemandCache({},flow,now+950000).payload.cache.lastRefreshFailed,true);
+assert.equal(readMonthlyDemandCache({},flow,now+1300000).payload.cache.stale,true);
+assert.equal(readMonthlyDemandCache({},flow,Date.parse('2027-01-01T00:01:00+05:30')).statusCode,503);
+const nodes=JSON.parse(fs.readFileSync(new URL('./today-maximum-demand.complete.flow.json',import.meta.url)));
+class ClockDate extends Date {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}}
+const prepare=new Function('msg','flow','Date',nodes.find(n=>n.id==='rx_tmd_prepare').func);
+const request=role=>({req:{headers:{'x-ruhanex-user':'tester','x-ruhanex-role':role},query:{period:'month'}}});
+assert.equal(prepare(request('Manager'),flow,ClockDate)[0],null,'Monthly HTTP request must bypass Influx');
+assert.equal(prepare(request('Line Supervisor'),flow,ClockDate)[1].statusCode,403);
+const today=request('Manager');today.req.query.period='today';assert(prepare(today,flow,ClockDate)[0].query);
+const timer=nodes.find(n=>n.id==='rx_md_tick');assert.equal(timer.repeat,'900');assert.equal(timer.once,true);
+console.log('PASS: cache warm-up, exclusive monthly job, immediate monthly HTTP reads, authentication before cache, snapshot isolation, stale fallback, failed-refresh retention, rollover and unchanged today query. No live queries.');

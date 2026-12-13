@@ -26,6 +26,8 @@ import {
 import { getEnergyMeterData, getHistoricalEnergyUsage } from "../api/energyApi";
 import EnergyPowerGauge from "../components/EnergyPowerGauge";
 import EnergyOverviewMiniChart from "../components/EnergyOverviewMiniChart";
+import MonthlyEnergyTariffChart from "../components/MonthlyEnergyTariffChart";
+import TodayMaximumDemand from "../components/TodayMaximumDemand";
 import EnergyOverviewUsageChart from "../components/EnergyOverviewUsageChart";
 import {
   getEnergyDeviceLabel,
@@ -68,6 +70,7 @@ const SUMMARY_PERIODS = [
   { key: "year", title: "This Year", interval: "1mo" },
   { key: "3y", title: "Last 3 Years", interval: "1y" },
 ];
+const CEB_SUMMARY_PERIODS = SUMMARY_PERIODS.filter(period => !['7d', '3y'].includes(period.key));
 
 function getSummaryRequest(period, referenceTime = colomboNow()) {
   const now = asColomboCalendarTime(referenceTime);
@@ -238,10 +241,8 @@ export default function EnergyOverview() {
   const [activeSourceKey, setActiveSourceKey] = useState("ceb");
   const activeSource = ENERGY_SOURCES[activeSourceKey];
   const activeDeviceIds = activeSource.deviceIds;
-  const activeDeviceLabel =
-    activeDeviceIds.length > 1
-      ? `Devices ${activeDeviceIds.join(" + ")}`
-      : `Device ${activeDeviceIds[0]}`;
+  const summaryPeriods = activeSourceKey === 'ceb' ? CEB_SUMMARY_PERIODS : SUMMARY_PERIODS;
+  const [tariffRefresh, setTariffRefresh] = useState(0);
 
   const [liveData, setLiveData] = useState(null);
   const [liveError, setLiveError] = useState("");
@@ -252,6 +253,7 @@ export default function EnergyOverview() {
     Object.fromEntries(SUMMARY_PERIODS.map((period) => [period.key, true])),
   );
   const [summaryErrors, setSummaryErrors] = useState({});
+  const [summaryCutoffs, setSummaryCutoffs] = useState({});
 
   const [view, setView] = useState("Month");
   const [anchorDate, setAnchorDate] = useState(colomboNow());
@@ -324,6 +326,7 @@ export default function EnergyOverview() {
           ...current,
           [period.key]: extractUsageRecords(result),
         }));
+        setSummaryCutoffs(current => ({ ...current, [period.key]: request.toTime }));
       } catch (error) {
         setSummaryData((current) => ({ ...current, [period.key]: [] }));
         setSummaryErrors((current) => ({
@@ -342,10 +345,10 @@ export default function EnergyOverview() {
 
   const loadSummaryData = useCallback(() => {
     const end = colomboNow();
-    SUMMARY_PERIODS.forEach((period) => {
+    summaryPeriods.forEach((period) => {
       loadSummaryPeriod(period, end);
     });
-  }, [loadSummaryPeriod]);
+  }, [loadSummaryPeriod, summaryPeriods]);
 
   const loadMainChart = useCallback(async () => {
     setChartLoading(true);
@@ -417,6 +420,7 @@ export default function EnergyOverview() {
   const gaugeMax = 2500;
 
   const refreshAll = () => {
+    setTariffRefresh(value => value + 1);
     setLiveLoading(true);
     loadLiveData();
     loadSummaryData();
@@ -835,6 +839,7 @@ export default function EnergyOverview() {
               loading={liveLoading}
             />
             <div className="energy-live-caption">{activeSource.label}</div>
+            {activeSourceKey === 'ceb' && <TodayMaximumDemand refreshKey={tariffRefresh} />}
           </Col>
 
           <Col xs={24} lg={17} xl={18}>
@@ -842,12 +847,16 @@ export default function EnergyOverview() {
               Overview
             </div>
 
-            <div className="energy-mini-grid">
-              {SUMMARY_PERIODS.map((period) => (
+            <div className={`energy-mini-grid${activeSourceKey === 'ceb' ? ' energy-mini-grid-ceb' : ''}`}>
+              {summaryPeriods.map((period) => (
                 <EnergyOverviewMiniChart
                   key={`${activeSourceKey}-${period.key}`}
                   title={period.title}
                   interval={period.interval}
+                  showAverage={period.key === 'month' || period.key === 'today' || (activeSourceKey === 'ceb' && period.key === 'year')}
+                  completedHoursOnly={period.key === 'today'}
+                  completedMonthsOnly={activeSourceKey === 'ceb' && period.key === 'year'}
+                  averageAsOf={summaryCutoffs[period.key]}
                   data={summaryData[period.key] || []}
                   loading={Boolean(summaryLoading[period.key])}
                   error={summaryErrors[period.key] || ""}
@@ -860,6 +869,7 @@ export default function EnergyOverview() {
                   }
                 />
               ))}
+              {activeSourceKey === 'ceb' && <MonthlyEnergyTariffChart refreshKey={tariffRefresh} />}
             </div>
           </Col>
         </Row>
@@ -962,6 +972,7 @@ export default function EnergyOverview() {
           setLiveLoading(true);
           setSummaryData({});
           setSummaryErrors({});
+          setSummaryCutoffs({});
           setChartData([]);
           setChartError("");
         }}

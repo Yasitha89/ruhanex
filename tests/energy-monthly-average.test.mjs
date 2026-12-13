@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import { completedMonthlyAverage } from '../src/utils/energyMonthlyAverage.js';
+const month=(year,number,value)=>[1,3,5].map(device_id=>({panel:'ATS1',device_id,intervalStart:`${year}-${String(number).padStart(2,'0')}-01T00:00:00+05:30`,intervalEnd:number===12?`${year+1}-01-01T00:00:00+05:30`:`${year}-${String(number+1).padStart(2,'0')}-01T00:00:00+05:30`,energyUsageKwh:value}));
+const rows=[...month(2026,9,999),...month(2026,10,100),...month(2026,11,200),...month(2026,12,888)];
+assert.equal(completedMonthlyAverage(rows,'2026-12-13T12:00:00+05:30'),450,'2026 only October/November, summed across all three meters before averaging');
+assert.equal(completedMonthlyAverage(rows.filter(r=>!(r.device_id===5&&r.intervalStart.includes('-11-'))),'2026-12-13T12:00:00+05:30'),300);
+assert.equal(completedMonthlyAverage(month(2026,9,100),'2026-12-13T12:00:00+05:30'),null);
+const next=[...month(2027,1,10),...month(2027,2,20),...month(2027,3,999)];
+assert.equal(completedMonthlyAverage(next,'2027-03-13T12:00:00+05:30'),45,'Next year all completed eligible months; current month excluded');
+assert.equal(completedMonthlyAverage(month(2027,1,0),'2027-02-01T00:00:00+05:30'),0);
+assert.equal(completedMonthlyAverage([...month(2027,1,10),month(2027,1,10)[0]],'2027-02-01T00:00:00+05:30'),null);
+assert.equal(completedMonthlyAverage(rows,undefined),null);
+console.log('PASS: 2026 October/November restriction, three-meter completeness, future-year completed months, partial/current exclusion, duplicates and measured zero.');
