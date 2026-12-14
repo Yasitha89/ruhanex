@@ -1,12 +1,13 @@
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import {backfillLookup,backfillQuery,validateBackfillRows,finishBackfillCalculation,backfillSaved} from './manual-glaze-codewise-backfill.mjs';
-const source=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
-const combined=source.find(n=>n.id==='85a523bda9c0fac9');assert(combined);
+const source=JSON.parse(fs.readFileSync(process.argv[2]||new URL('./manual-glaze1-codewise-backfill.flow.json',import.meta.url),'utf8'));
+const combined=source.find(n=>n.id==='85a523bda9c0fac9')||source.find(n=>n.id==='rx_gbf_calculate');assert(combined);
 const marker='// Stage 3: Code-wise production: calculate quality directly';
-const end=combined.func.indexOf(marker);assert(end>0);
-const calculation=combined.func.slice(0,end)+'\nreturn stageMessage;';
-const mongo=source.find(n=>n.id==='017826d8a4c12ef4'),influx=source.find(n=>n.id==='8d8d89dbe7cbcd40');assert(mongo&&influx);
+const end=combined.func.indexOf(marker);
+const calculation=combined.id==='rx_gbf_calculate'?combined.func.slice(combined.func.indexOf('let stageMessage = msg;')):combined.func.slice(0,end)+'\nreturn stageMessage;';
+assert(combined.id==='rx_gbf_calculate'||end>0);
+const mongo=source.find(n=>n.id==='017826d8a4c12ef4')||source.find(n=>n.id==='rx_gbf_mongo_read'),influx=source.find(n=>n.id==='8d8d89dbe7cbcd40')||source.find(n=>n.id==='rx_gbf_influx');assert(mongo&&influx);
 const tab='rx_glaze_backfill_tab';
 const nodes=[{id:tab,type:'tab',label:'Manual Glaze 1 code-wise repair',disabled:false,info:'Preview first; apply updates only the existing 2026-12-10 / 14-22 Glaze Line 1 shift. No scheduled injects or Telegram links.'}];
 for(const [id,name,apply,y]of [['rx_gbf_preview','PREVIEW only — Glaze 1, 10 Dec, 14-22',false,100],['rx_gbf_apply','APPLY SAVE — Glaze 1, 10 Dec, 14-22',true,160]])nodes.push({id,type:'inject',z:tab,name,props:[{p:'backfillApply',v:String(apply),vt:'bool'}],repeat:'',once:false,onceDelay:0.1,x:280,y,wires:[['rx_gbf_lookup']]});
@@ -25,4 +26,5 @@ fn('rx_gbf_error','Show bounded validation failure',"const source=String(msg.err
 for(const n of nodes.filter(n=>n.type==='function'))new Function('msg','node','global',n.func);
 fs.writeFileSync(new URL('./manual-glaze1-codewise-backfill.flow.json',import.meta.url),JSON.stringify(nodes,null,2)+'\n');
 fs.writeFileSync(new URL('./manual-codewise-backfill-validation.patch.flow.json',import.meta.url),JSON.stringify(nodes.filter(n=>['rx_gbf_calculate','rx_gbf_finish','rx_gbf_error'].includes(n.id)),null,2)+'\n');
+fs.writeFileSync(new URL('./manual-codewise-backfill.mongodb-count.patch.flow.json',import.meta.url),JSON.stringify(nodes.filter(n=>['rx_gbf_query','rx_gbf_calculate','rx_gbf_finish'].includes(n.id)),null,2)+'\n');
 console.log('Generated preview/apply manual backfill; no credentials, inserts, schedules or Telegram sends.');

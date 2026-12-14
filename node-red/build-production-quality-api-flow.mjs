@@ -21,4 +21,5 @@ const nodes=[
  fn('rx_qapi_error','Safe quality API error',"node.warn('Quality chart API failed at '+(msg.error?.source?.name||'unknown node'));msg.statusCode=503;msg.payload={success:false,error:'Quality data is temporarily unavailable. Please retry.'};delete msg.qualityApiGrades;return msg;",[[response]],760,480),
 ];
 fs.writeFileSync(new URL('./production-quality-api.flow.json',import.meta.url),JSON.stringify(nodes,null,2)+'\n');
+fs.writeFileSync(new URL('./production-quality-api.other-grades.patch.flow.json',import.meta.url),JSON.stringify(nodes.filter(n=>['rx_qapi_prepare','rx_qapi_result','rx_qapi_history_result'].includes(n.id)),null,2)+'\n');
 console.log('Generated production-quality-api.flow.json');

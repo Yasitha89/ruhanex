@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {codewiseRetryScan,codewiseClaim,codewiseQuery} from './reliable-codewise-runtime.mjs';
+import {codewiseRetryScan,codewiseClaim,codewiseQuery,codewiseCalculate} from './reliable-codewise-runtime.mjs';
 const nodes=JSON.parse(fs.readFileSync(new URL('./reliable-codewise.complete.flow.json',import.meta.url))),byId=new Map(nodes.map(n=>[n.id,n]));
 let now=Date.UTC(2026,11,11,0),docs=[],events={},qualityFailure=false,qualityReads=0,reports=0,beforeWrite=null;
 class ClockDate extends Date {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}}
 const functions=new Map(nodes.filter(n=>n.type==='function').map(n=>[n.id,new Function('msg','global','node','Date',n.func)]));
+functions.set('85a523bda9c0fac9',(msg,global)=>codewiseCalculate(msg,global,now));
 const get=(o,k)=>k.split('.').reduce((p,v)=>p?.[v],o);
 const equal=(a,b)=>a instanceof Date||b instanceof Date?+a===+b:JSON.stringify(a)===JSON.stringify(b);
 function matches(doc,q){return Object.entries(q).every(([k,v])=>{
@@ -66,7 +67,7 @@ assert.equal(docs[0].lineStats.production,1719.9);assert(!docs[0].lineStats.code
 events.glaze=raw;await drive('rx_cwr_scan',{});assert.equal(docs[0].lineStats.codeWiseStatus,'retry','Respect backoff');
 now+=61000;await drive('rx_cwr_scan',{});assert.equal(docs[0].lineStats.codeWiseStatus,'complete');
 // Large resets and missing event tags remain pending; never guess metadata.
-for(const change of [r=>{r[1]._value=0;},r=>{r[2].tileSize='';},r=>{r[3]._value=9554;}]){
+for(const change of [r=>{r[1]._value=0;},r=>{r[2].tileSize='';},r=>{r[3]._value=9553;}]){
  docs=[make()];events.glaze=structuredClone(raw);change(events.glaze);await drive('rx_cwr_scan',{});
  assert.equal(docs[0].lineStats.codeWiseStatus,'retry');assert(!docs[0].lineStats.codeWiseProduction);
 }

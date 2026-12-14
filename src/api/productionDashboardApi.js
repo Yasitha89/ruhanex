@@ -14,16 +14,30 @@ export const getProductionLiveSummary = async (line) => {
   return response.data;
 };
 
-export const getProductionShiftQuality = async ({ line, date, shift, signal }) => {
+export const getProductionShiftQuality = async ({
+  line,
+  date,
+  shift,
+  signal,
+}) => {
   const response = await api.get("/api/production/shift-quality", {
-    params: { line, date, shift }, signal, timeout: 30000,
+    params: { line, date, shift },
+    signal,
+    timeout: 30000,
   });
   return response.data;
 };
 
-export const getProductionQualityTrend = async ({ line, date, shift, signal }) => {
-  const response = await api.get('/api/production/quality-trend', {
-    params: { line, date, shift, interval: '15s' }, signal, timeout: 30000,
+export const getProductionQualityTrend = async ({
+  line,
+  date,
+  shift,
+  signal,
+}) => {
+  const response = await api.get("/api/production/quality-trend", {
+    params: { line, date, shift, interval: "10m" },
+    signal,
+    timeout: 30000,
   });
   return response.data;
 };
@@ -36,9 +50,20 @@ export const getProductionMonthlySummary = async (line, month) => {
   return response.data;
 };
 
-export const getProductionBreakdownReport = async ({ category, lines, fromDate, toDate, fromTime, toTime }) => {
+export const getProductionBreakdownReport = async ({
+  category,
+  lines,
+  fromDate,
+  toDate,
+  fromTime,
+  toTime,
+}) => {
   const response = await api.get("/api/production/breakdown-report", {
-    params: { category, lines: lines.join(","), ...(fromTime && toTime ? { fromTime, toTime } : { fromDate, toDate }) },
+    params: {
+      category,
+      lines: lines.join(","),
+      ...(fromTime && toTime ? { fromTime, toTime } : { fromDate, toDate }),
+    },
     timeout: 60000,
   });
   return response.data;
@@ -91,18 +116,22 @@ export const updateProductionDowntimeReason = async ({
   plannedCategory,
   downtimeCode,
 }) => {
-  const response = await api.post("/api/update-downtime-reason", {
-    id,
-    date,
-    shift,
-    line,
-    stopStart_ts,
-    reason,
-    machine,
-    downtimeType,
-    plannedCategory,
-    downtimeCode,
-  }, { params: { line } });
+  const response = await api.post(
+    "/api/update-downtime-reason",
+    {
+      id,
+      date,
+      shift,
+      line,
+      stopStart_ts,
+      reason,
+      machine,
+      downtimeType,
+      plannedCategory,
+      downtimeCode,
+    },
+    { params: { line } },
+  );
 
   return response.data;
 };

@@ -27,7 +27,6 @@ import { getEnergyMeterData, getHistoricalEnergyUsage } from "../api/energyApi";
 import EnergyPowerGauge from "../components/EnergyPowerGauge";
 import EnergyOverviewMiniChart from "../components/EnergyOverviewMiniChart";
 import MonthlyEnergyTariffChart from "../components/MonthlyEnergyTariffChart";
-import TodayMaximumDemand from "../components/TodayMaximumDemand";
 import EnergyOverviewUsageChart from "../components/EnergyOverviewUsageChart";
 import {
   getEnergyDeviceLabel,
@@ -134,6 +133,14 @@ function toFiniteNumber(value) {
 
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
+}
+
+function averageCurrentAmps(meter) {
+  if (!meter || ['OFFLINE', 'ERROR', 'FAULT'].includes(String(meter.status || '').toUpperCase())) return null;
+  const average = toFiniteNumber(meter.current?.avg_a ?? meter.current_avg_a);
+  if (average !== null) return average >= 0 ? average : null;
+  const phases = ['l1', 'l2', 'l3'].map(phase => toFiniteNumber(meter.current?.[`${phase}_a`] ?? meter[`current_${phase}_a`]));
+  return phases.every(value => value !== null && value >= 0) ? phases.reduce((sum, value) => sum + value, 0) / 3 : null;
 }
 
 function normalizeEnergyUsageRecord(record, index) {
@@ -292,6 +299,7 @@ export default function EnergyOverview() {
       setLiveData({
         power: { active_kw: activeKw },
         status: allOnline ? "OK" : "OFFLINE",
+        meters: Object.fromEntries(activeDeviceIds.map((deviceId, index) => [deviceId, results[index]])),
       });
     } catch (error) {
       setLiveData(null);
@@ -839,7 +847,13 @@ export default function EnergyOverview() {
               loading={liveLoading}
             />
             <div className="energy-live-caption">{activeSource.label}</div>
-            {activeSourceKey === 'ceb' && <TodayMaximumDemand refreshKey={tariffRefresh} />}
+            {activeSourceKey === 'ceb' && <section className="energy-panel-currents" aria-label="Panel average currents">
+              <div className="energy-panel-current-heading">Average Current</div>
+              <dl>{[[1, 'ATS Panel'], [3, 'MSB Panel'], [5, 'KEDA 2 Panel']].map(([id, label]) => {
+                const amps = averageCurrentAmps(liveData?.meters?.[id]);
+                return <div key={id}><dt>{label}</dt><dd>{amps === null ? '—' : amps.toLocaleString('en-US', { maximumFractionDigits: 1 })} <small>A</small></dd></div>;
+              })}</dl>
+            </section>}
           </Col>
 
           <Col xs={24} lg={17} xl={18}>

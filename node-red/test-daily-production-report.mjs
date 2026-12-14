@@ -42,9 +42,37 @@ assert.equal(report.energy.totalKwh,90);assert.equal(report.energy.dayKwh,30);as
 assert.equal(report.energy.differenceKwh,45);assert.equal(report.energy.dayDifferenceKwh,15);assert.equal(report.energy.peakDifferenceKwh,15);assert.equal(report.energy.offPeakDifferenceKwh,15);
 assert.equal(projected['lineStats.plannedProductionMinutes'],1);assert.equal(projected['lineStats.ratedLineSpeed'],1);
 assert.equal(report.lines.glaze[0].targetProductionSqm,864);assert.equal(report.lines.glaze[0].targetTiles,1350);assert.equal(report.lines.glaze[0].targetAchievementPercent,22.22);
+assert.deepEqual(report.lines.glaze[0].shifts.map(s=>s.shift),['06-14','14-22','22-06']);
+for(const shift of report.lines.glaze[0].shifts){assert.equal(shift.outputProductionSqm,64);assert.equal(shift.targetProductionSqm,288);assert.equal(shift.targetAchievementPercent,22.22);assert.equal(shift.designs[0].designCode,'A');assert.equal(shift.shifts,undefined);}
+assert.equal(report.lines.keda[0].shifts[0].firstQualityPercent,90);
+assert.equal(report.lines.keda[0].shifts[0].outputProductionSqm,64);
+assert.equal(report.lines.kilns[0].shifts[0].longestDowntimes.length,5);
+assert.equal(report.lines.kilns[0].shifts[1].longestDowntimes.length,0);
+const shiftDesigns=structuredClone(docs);
+const changedShift=shiftDesigns.find(d=>d.lineStats.lineName==='Glaze Line 1'&&d.lineStats.shiftDate==='2026-12-02'&&d.lineStats.shift==='14-22');
+changedShift.lineStats.codeWiseProduction=[{designCode:'B',tileSize:'60x30',tileCount:200,production:36},{designCode:'C',tileSize:'80x80',tileCount:100,production:64}];changedShift.lineStats.production=100;changedShift.lineStats.multipleTileSizes=true;
+let byShift=setup(shiftDesigns);byShift.payload=rows;const byShiftReport=api.finish(byShift).payload;
+assert.deepEqual(byShiftReport.lines.glaze[0].shifts[1].designs.map(d=>d.designCode),['B','C']);
+assert.equal(byShiftReport.lines.glaze[0].shifts[1].targetProductionSqm,null);
+assert.equal(byShiftReport.lines.glaze[0].shifts[0].designs[0].designCode,'A');
+const missingShift=setup(docs.filter(d=>!(d.lineStats.lineName==='Glaze Line 1'&&d.lineStats.shiftDate==='2026-12-02'&&d.lineStats.shift==='14-22')));
+missingShift.payload=rows;const missingShiftRow=api.finish(missingShift).payload.lines.glaze[0].shifts[1];
+assert.equal(missingShiftRow.outputProductionSqm,null);assert.equal(missingShiftRow.targetProductionSqm,null);assert.deepEqual(missingShiftRow.designs,[]);
 const mixed=structuredClone(docs);mixed.find(d=>d.lineStats.lineName==='Glaze Line 1'&&d.lineStats.shiftDate==='2026-12-02').lineStats.multipleTileSizes=true;
 msg=setup(mixed);msg.payload=rows;const mixedReport=api.finish(msg).payload;assert.equal(mixedReport.lines.glaze[0].targetProductionSqm,null);assert.equal(mixedReport.lines.glaze[0].targetTiles,1350);assert.equal(mixedReport.totals.greenProductionSqm,576);
 assert.deepEqual(report.lines.kilns[0].longestDowntimes.map(s=>s.durationMinutes),[7,6,5,4,3]);assert.equal(report.lines.kilns[0].topFiveMinutes,25);
+const typedStops=setup();typedStops.daily.stops=[];
+for(const [type, durations] of [['planned',[10,9,8,7,6,5,4]],['unplanned',[30,29,28,27,26,25,24]],[null,[200]]]){
+  for(const minutes of durations)typedStops.daily.stops.push({_id:`${type}:${minutes}`,line:'Kiln 1',date:'2026-12-02',shift:'06-14',stopStart_ts:Date.parse('2026-12-02T08:00:00+05:30'),stopStop_ts:Date.parse('2026-12-02T08:00:00+05:30')+minutes*60000,downtimeType:type});
+}
+typedStops.payload=rows;const typedLine=api.finish(typedStops).payload.lines.kilns[0];
+assert.deepEqual(typedLine.longestDowntimes.map(s=>s.durationMinutes),[200,30,29,28,27]);
+assert.deepEqual(typedLine.downtimesByType.planned.longestDowntimes.map(s=>s.durationMinutes),[10,9,8,7,6]);
+assert.equal(typedLine.downtimesByType.planned.totalDowntimeMinutes,49);assert.equal(typedLine.downtimesByType.planned.topFiveMinutes,40);
+assert.equal(typedLine.downtimesByType.planned.stopCount,7);
+assert.deepEqual(typedLine.downtimesByType.unplanned.longestDowntimes.map(s=>s.durationMinutes),[30,29,28,27,26]);
+assert.equal(typedLine.shifts[0].downtimesByType.planned.stopCount,7);assert.equal(typedLine.shifts[1].downtimesByType.planned.stopCount,0);
+assert.equal(typedLine.downtimesByType.planned.longestDowntimes[0].line,'Kiln 1');
 // Old unclosed records and same-day unclosed records must not become 1,440min stops.
 msg=setup();msg.daily.stops.push(
  {_id:'old-open',line:'Kiln 1',date:'2026-11-01',stopStart_ts:Date.parse('2026-11-01T06:00:00+05:30'),stopStop_ts:null},
@@ -83,6 +111,8 @@ msg=setup(newlyInstalled);msg.payload=rows;report=api.finish(msg).payload;
 assert.equal(report.totals.sortedOutputSqm,512);assert.equal(report.totals.firstQualityOutputSqm,460.8);assert.equal(report.totals.firstQualityPercent,90);
 assert.equal(report.lines.keda[0].designs[0].outputProductionSqm,128);assert.equal(report.lines.keda[0].designs[0].firstQualityPercent,90);
 assert.equal(report.lines.keda[0].qualityComplete,false);assert.equal(report.lines.keda[0].measuredShifts,2);
+assert.equal(report.lines.keda[0].shifts[0].outputProductionSqm,null);assert.equal(report.lines.keda[0].shifts[0].firstQualityPercent,null);
+assert.equal(report.lines.keda[0].shifts[1].outputProductionSqm,64);assert.equal(report.lines.keda[0].shifts[1].firstQualityPercent,90);
 assert.equal(report.quality.mtdComplete,false);assert.equal(report.quality.mtdIncludingDayPercent,84.71);assert.equal(report.comparisons.qualityImpactPercentagePoints,4.71);assert.equal(report.comparisons.sortedChangePercent,-11.11);assert.equal(report.comparisons.sortedComparisonComplete,false);
 assert.equal(report.shifts[0].sortedOutputSqm,128);
 const noQuality=structuredClone(docs);for(const d of noQuality.filter(d=>d.lineStats.lineName.startsWith('Keda'))){d.lineStats.qualityAvailable=false;d.lineStats.codeWiseProduction[0].qualityAvailable=false;}

@@ -61,7 +61,7 @@ export function codewiseCalculate(msg,global,now=Date.now()) {
   if(!Array.isArray(msg.payload))throw Error('Influx did not return tile-event rows.');
   if(!msg.payload.length&&s.tileCount>0)throw Error('No tile events for a non-zero shift; valid totals will not be replaced with zero.');
   const from=Date.parse(s.shiftStart),to=Date.parse(s.shiftEnd),rows=[...msg.payload].sort((a,b)=>Date.parse(a._time)-Date.parse(b._time));
-  let previous=0,lastCount=0,ignored=0;const examples=[],map=new Map(),timeline=[];
+  let previous=0,lastCount=0,ignored=0,lastProduced=null;const examples=[],map=new Map(),timeline=[];
   const iso=v=>Number.isFinite(Date.parse(v))?new Date(v).toISOString():null;
   for(const row of rows){
     const ts=Date.parse(row._time),count=Number(row._value);
@@ -85,8 +85,22 @@ export function codewiseCalculate(msg,global,now=Date.now()) {
     const aggregate=map.get(key);aggregate.tileCount+=delta;aggregate.production+=production;aggregate.lastProducedAt=time;
     if(!timeline.length||timeline.at(-1).key!==key)timeline.push({key,sequence:timeline.length+1,designCode:code,tileSize:size,productionRunId,productionRunStartTime,runIdSource:aggregate.runIdSource,startTime:time,endTime:time,tileCount:0,production:0});
     const run=timeline.at(-1);run.tileCount+=delta;run.production+=production;run.endTime=time;
+    lastProduced={key,area,code,size};
   }
-  if(previous!==s.tileCount||lastCount!==s.tileCount)throw Error(`Tile events do not match saved count: maximum ${previous}, last ${lastCount}, expected ${s.tileCount}.`);
+  const influxMaximum=previous,countAdjustment=s.tileCount-previous;
+  if(Math.abs(countAdjustment)>1)throw Error(`Tile events do not match saved count: maximum ${previous}, last ${lastCount}, expected ${s.tileCount}; gap exceeds one-tile reconciliation limit.`);
+  if(lastCount!==previous)throw Error('Final Influx reading is below the maximum; resolve the counter rollback before reconciliation.');
+  let adjustmentBasis=null;
+  if(countAdjustment){
+    if(!lastProduced)throw Error('No recorded production design available for the one-tile adjustment.');
+    const aggregate=map.get(lastProduced.key),run=timeline.at(-1);
+    aggregate.tileCount+=countAdjustment;aggregate.production+=countAdjustment*lastProduced.area;
+    run.tileCount+=countAdjustment;run.production+=countAdjustment*lastProduced.area;
+    if(!aggregate.tileCount)map.delete(lastProduced.key);
+    if(!run.tileCount)timeline.pop();
+    adjustmentBasis=countAdjustment>0?'one-missing-tile-assigned-to-last-recorded-production-design':'final-influx-tile-clipped-to-mongodb-count';
+    previous=s.tileCount;
+  }
   const round=n=>Math.round((n+Number.EPSILON)*100)/100;
   const codes=[...map.values()].map(r=>({...r,production:round(r.production)}));
   const runs=timeline.map(({key,...r})=>({...r,production:round(r.production)}));
@@ -95,11 +109,14 @@ export function codewiseCalculate(msg,global,now=Date.now()) {
     const size=sizes.get(r.tileSize);size.tileCount+=r.tileCount;size.production+=r.production;
   }
   const production=round([...sizes.values()].reduce((n,r)=>n+r.production,0));
+  if(countAdjustment&&(typeof s.production!=='number'||!Number.isFinite(s.production)||s.production<0||Math.abs(production-s.production)>0.011))throw Error('Reconciled code-wise production does not match saved MongoDB square metres.');
   const set={'lineStats.codeWiseProduction':codes,'lineStats.codeWiseProductionTimeline':runs,
     'lineStats.sizeWiseProduction':[...sizes.values()].map(r=>({...r,production:round(r.production)})),
-    'lineStats.tileSizes':[...sizes.keys()],'lineStats.multipleTileSizes':sizes.size>1,'lineStats.production':production,'lineStats.productionUnit':'m²',
+    'lineStats.tileSizes':[...sizes.keys()],'lineStats.multipleTileSizes':sizes.size>1,'lineStats.production':countAdjustment?s.production:production,'lineStats.productionUnit':'m²',
     'lineStats.codeWiseStatus':'complete','lineStats.codeWiseUpdatedAt':new Date(now).toISOString(),
-    'lineStats.codeWiseDiagnostics':{rows:rows.length,ignoredRollbacks:ignored,rollbackExamples:examples,expectedTileCount:s.tileCount,calculatedTileCount:previous,previousProduction:s.production??null,calculatedProduction:production}};
+    'lineStats.codeWiseDiagnostics':{rows:rows.length,ignoredRollbacks:ignored,rollbackExamples:examples,expectedTileCount:s.tileCount,calculatedTileCount:previous,previousProduction:s.production??null,calculatedProduction:production,
+      countSource:'mongodb-shift-summary',influxMaximum,lastRecordedCount:lastCount,countAdjustment,adjustmentBasis,
+      adjustedDesignCode:countAdjustment?lastProduced.code:null,adjustedTileSize:countAdjustment?lastProduced.size:null}};
   msg.payload=[{_id:job.doc._id,'lineStats.codeWiseLeaseToken':job.token,'lineStats.updatedAt':s.updatedAt,
     'lineStats.tileCount':s.tileCount,'lineStats.production':s.production,'lineStats.availability':s.availability,'lineStats.performance':s.performance},
     {$set:set,$unset:{'lineStats.codeWiseLeaseToken':'','lineStats.codeWiseLeaseUntil':'','lineStats.codeWiseNextRetryAt':'','lineStats.codeWiseLastError':''}}];

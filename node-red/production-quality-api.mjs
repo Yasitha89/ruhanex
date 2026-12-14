@@ -17,11 +17,11 @@ export function prepareQualityApi(msg,global,now) {
   const from=`${date}T${shift.slice(0,2)}:00:00+05:30`,to=`${shift==='22-06'?next.toISOString().slice(0,10):date}T${shift.slice(3)}:00:00+05:30`;
   if(Date.parse(from)>now)return fail(400,'The requested shift has not started.');
   const category=q.category==null?null:String(q.category);
-  if(category!==null&&!['1','2','3'].includes(category))return fail(400,'Category must be 1, 2 or 3.');
+  if(category!==null&&!['1','2','3','other'].includes(category))return fail(400,'Category must be 1, 2, 3 or other.');
   const historical=Date.parse(to)<=now;
   if(historical) {
     if(q.device!=null&&(typeof q.device!=='string'||!/^RX-QLT-[A-Za-z0-9_-]+$/.test(q.device)))return fail(400,'Invalid quality sensor ID.');
-    msg.qualityApi={line,device:q.device||null,shift,shiftDate:date,from,to,calculatedTo:new Date(Date.parse(to)).toISOString(),category:category===null?null:Number(category),timestamp:now,historical:true};
+    msg.qualityApi={line,device:q.device||null,shift,shiftDate:date,from,to,calculatedTo:new Date(Date.parse(to)).toISOString(),category:category===null?null:category==='other'?'other':Number(category),timestamp:now,historical:true};
     msg.payload=[{'lineStats.lineName':line,'lineStats.shiftDate':date,'lineStats.shift':shift,...(q.device?{'lineStats.qualitySensorDevice':q.device}:{})},{limit:2}];
     return [msg,null];
   }
@@ -33,7 +33,7 @@ export function prepareQualityApi(msg,global,now) {
     candidates=candidates.filter(([id])=>id===q.device);
   }
   if(candidates.length>1)return fail(409,'Several quality sensors match this line; provide a device ID.');
-  const meta={line,device:candidates[0]?.[0]||null,shift,shiftDate:date,from,to,calculatedTo:new Date(Math.min(now+1,Date.parse(to))).toISOString(),category:category===null?null:Number(category),timestamp:now,historical};
+  const meta={line,device:candidates[0]?.[0]||null,shift,shiftDate:date,from,to,calculatedTo:new Date(Math.min(now+1,Date.parse(to))).toISOString(),category:category===null?null:category==='other'?'other':Number(category),timestamp:now,historical};
   msg.qualityApi=meta;
   if(!meta.device){msg.payload=qualityChartData([],[],meta);msg.statusCode=200;return [null,msg];}
   msg.payload=[{_id:'designGrades'}];return [msg,null];
@@ -60,13 +60,14 @@ export function qualityChartData(rows,grades,meta) {
     for(let grade=0;grade<16;grade++) {
       const boxes=Number(row[`grade_${grade}_delta`]),tiles=boxes*factor;
       product.totalBoxes+=boxes;product.totalTiles+=tiles;
-      if(!tiles||grade===0)continue;
-      const name=map[String(grade)]||null,definition=definitions.get(String(name||'').trim().toLowerCase());
-      const category=Number(definition?.category);
-      if(![1,2,3].includes(category))continue;
-      if(!product.categories.has(category))product.categories.set(category,{boxes:0,tiles:0,grades:new Map()});
-      const c=product.categories.get(category),gradeKey=JSON.stringify([grade,name]);
-      if(!c.grades.has(gradeKey))c.grades.set(gradeKey,{gradeNumber:grade,grade:name,description:definition?.description||'',category,boxes:0,tiles:0});
+      if(!tiles)continue;
+      const name=grade===0?null:map[String(grade)]||null,definition=grade===0?null:definitions.get(String(name||'').trim().toLowerCase());
+      const savedCategory=String(definition?.category??'').trim();
+      const category=['1','2','3'].includes(savedCategory)?Number(savedCategory):null;
+      const group=category??'other';
+      if(!product.categories.has(group))product.categories.set(group,{boxes:0,tiles:0,grades:new Map()});
+      const c=product.categories.get(group),gradeKey=JSON.stringify([grade,name]);
+      if(!c.grades.has(gradeKey))c.grades.set(gradeKey,{gradeNumber:grade,grade:name,description:definition?.description||(grade===0?'Undetected':'Unclassified'),category,boxes:0,tiles:0});
       const detail=c.grades.get(gradeKey);detail.boxes+=boxes;detail.tiles+=tiles;c.boxes+=boxes;c.tiles+=tiles;
     }
   }
@@ -77,7 +78,8 @@ export function qualityChartResponse(totals,productMap,meta) {
   const percent=(n,d)=>d>0?Math.round(n/d*10000)/100:null;
   const categories=[{category:1,key:'first',name:'First quality',boxes:totals.firstBoxes,tiles:totals.firstTiles},
     {category:2,key:'normalDamage',name:'Normal damages',boxes:totals.normalDamageBoxes,tiles:totals.normalDamageTiles},
-    {category:3,key:'cutDamage',name:'Cut damages',boxes:totals.cutDamageBoxes,tiles:totals.cutDamageTiles}].map(c=>{
+    {category:3,key:'cutDamage',name:'Cut damages',boxes:totals.cutDamageBoxes,tiles:totals.cutDamageTiles},
+    {category:'other',key:'other',name:'Undetected / unclassified',boxes:totals.undetectedBoxes+totals.unclassifiedBoxes,tiles:totals.undetectedTiles+totals.unclassifiedTiles}].map(c=>{
       const designs=[...productMap.values()].filter(p=>p.categories.has(c.category)).map(p=>{
         const item=p.categories.get(c.category);
         return {designCode:p.designCode,tileSize:p.tileSize,totalDesignBoxes:p.totalBoxes,totalDesignTiles:p.totalTiles,
@@ -86,9 +88,8 @@ export function qualityChartResponse(totals,productMap,meta) {
       }).sort((a,b)=>a.designCode.localeCompare(b.designCode)||a.tileSize.localeCompare(b.tileSize));
       return {...c,percentage:percent(c.tiles,totals.totalTiles),designs};
     });
-  const data=totals.totalTiles>0?categories.map(c=>({id:c.key,category:c.category,name:c.name,value:c.tiles,boxes:c.boxes,percentage:c.percentage})):[];
+  const data=totals.totalTiles>0?categories.filter(c=>c.category!=='other'||c.tiles>0).map(c=>({id:c.key,category:c.category,name:c.name,value:c.tiles,boxes:c.boxes,percentage:c.percentage})):[];
   const remainder=totals.undetectedTiles+totals.unclassifiedTiles;
-  if(remainder>0)data.push({id:'other',category:null,name:'Undetected / unclassified',value:remainder,boxes:totals.undetectedBoxes+totals.unclassifiedBoxes,percentage:percent(remainder,totals.totalTiles)});
   return {success:true,line:meta.line,device:meta.device,shift:meta.shift,shiftDate:meta.shiftDate,shiftFromTime:meta.from,shiftToTime:meta.to,calculatedTo:meta.calculatedTo,timestamp:meta.timestamp,
     qualityAvailable:totals.qualityAvailable,status:!meta.device?'no-quality-sensor':totals.qualityAvailable?'available':'no-tracked-quality-data',
     firstQuality:totals.firstQuality,normalDamageQuality:totals.normalDamageQuality,cutDamageQuality:totals.cutDamageQuality,
@@ -130,7 +131,7 @@ export function historicalQualityChart(msg) {
       const key=JSON.stringify([entry.designCode,entry.tileSize]);
       if(!products.has(key))products.set(key,{designCode:entry.designCode,tileSize:entry.tileSize,totalBoxes:0,totalTiles:0,categories:new Map()});
       const p=products.get(key);p.totalBoxes+=q.totalBoxes;p.totalTiles+=q.totalTiles;
-      for(const[category,label]of [[1,'first'],[2,'normalDamage'],[3,'cutDamage']]) {
+      for(const[category,label]of [[1,'first'],[2,'normalDamage'],[3,'cutDamage'],['other','undetected'],['other','unclassified']]) {
         if(!q[label+'Tiles'])continue;
         if(!p.categories.has(category))p.categories.set(category,{boxes:0,tiles:0,grades:new Map()});
         const c=p.categories.get(category);c.boxes+=q[label+'Boxes'];c.tiles+=q[label+'Tiles'];

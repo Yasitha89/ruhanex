@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Card, DatePicker, Empty, Modal, Progress, Skeleton, Table, Tag, Tooltip } from 'antd';
+import { Alert, Button, Card, DatePicker, Empty, Modal, Progress, Segmented, Skeleton, Table, Tag, Tooltip } from 'antd';
 import { ReloadOutlined, UnorderedListOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import ReactECharts from 'echarts-for-react';
 import { getDailyProductionReport } from '../api/dailyProductionReportApi';
 import { formatColomboApiTime } from '../utils/energyTime';
-import { dailyLineRows, latestCompletedProductionDate, reportChange, reportNumber as fmt } from '../utils/dailyProductionReport';
+import { dailyLineRows, departmentDowntimeDetails, latestCompletedProductionDate, reportChange, reportNumber as fmt } from '../utils/dailyProductionReport';
 import './DailyProductionReport.css';
 
 const percent = value => value == null ? '—' : `${fmt(value)}%`;
@@ -60,44 +60,51 @@ function TargetValue({ value }) {
   return <QualityValue value={value} color="#16a34a" />;
 }
 
-function LineSection({ title, lines, keda = false, onDowntime }) {
+function LineSection({ title, lines, tone, keda = false, onDowntime }) {
   const columns = [
-    { title: 'Line / Design', key: 'design', width: 185, render: (_, row) => row.isLine
-      ? <strong className="daily-line-name"><i aria-hidden="true" />{row.line} <small>(Total)</small></strong> : row.designCode },
+    { title: 'Line / Shift / Design', key: 'design', width: 220, render: (_, row) => row.isLine
+      ? <strong className="daily-line-name"><i aria-hidden="true" />{row.line} <small>(Total)</small></strong>
+      : row.isShift ? <strong className="daily-shift-name">{row.shift}</strong> : row.designCode },
     { title: 'Size', dataIndex: 'tileSize', width: 105, render: v => v || '—' },
     { title: 'Output m²', dataIndex: 'outputProductionSqm', align: 'right', width: 115, render: v => fmt(v) },
     ...(keda ? [
       { title: 'First quality', dataIndex: 'firstQualityPercent', width: 120, align: 'right', render: v => <QualityValue value={v} color="#16a34a" /> },
       { title: 'Normal damage', dataIndex: 'normalDamagePercent', width: 125, align: 'right', render: v => <QualityValue value={v} color="#d99100" /> },
       { title: 'Cut damage', dataIndex: 'cutDamagePercent', width: 110, align: 'right', render: v => <QualityValue value={v} color="#ef4444" /> },
-    ] : [{ title: 'Target achieved', dataIndex: 'targetAchievementPercent', align: 'right', width: 130, render: (v, row) => row.isLine ? <TargetValue value={v} /> : '—' }]),
-    { title: 'Downtime', key: 'downtime', width: 145, align: 'right', render: (_, row) => row.isLine ?
+    ] : []),
+    { title: 'Target m²', dataIndex: 'targetProductionSqm', align: 'right', width: 115, render: (v, row) => fmt(row.isLine || row.isShift ? v : null) },
+    { title: 'Target achieved', dataIndex: 'targetAchievementPercent', align: 'right', width: 130, render: (v, row) => row.isLine || row.isShift ? <TargetValue value={v} /> : '—' },
+    { title: 'Downtime', key: 'downtime', width: 145, align: 'right', render: (_, row) => row.isLine || row.isShift ?
       <span className="daily-downtime">{fmt(row.totalDowntimeMinutes)} min <Tooltip title="View five longest stops"><Button
-        size="small" icon={<UnorderedListOutlined />} aria-label={`View five longest stops for ${row.line}`} onClick={() => onDowntime(row)} /></Tooltip></span> : '—' },
+        size="small" icon={<UnorderedListOutlined />} aria-label={`View five longest stops for ${row.line}${row.isShift ? ` ${row.shift}` : ''}`} onClick={() => onDowntime(row)} /></Tooltip></span> : '—' },
   ];
-  return <Card className="daily-section" title={title} extra={<div className="daily-section-extra"><span className="daily-muted">{keda ? 'Quality by design' : 'Production by design and size'}</span><Tag color="blue">{lines.length} lines</Tag></div>}>
-    <Table size="small" pagination={false} columns={columns} dataSource={dailyLineRows(lines)} scroll={{ x: keda ? 1000 : 700 }}
-      rowClassName={row => row.isLine ? 'daily-line-total' : 'daily-design-row'} expandable={{ defaultExpandAllRows: false }} />
+  return <Card className={`daily-section daily-section-${tone}`} title={title} extra={<div className="daily-section-extra"><span className="daily-muted">{keda ? 'Quality by design' : 'Production by design and size'}</span><Tag color="blue">{lines.length} lines</Tag><Button size="small" icon={<UnorderedListOutlined />} onClick={() => onDowntime(departmentDowntimeDetails(title, lines))} aria-label={`View five longest stops for ${title}`}>Downtime</Button></div>}>
+    <Table size="small" pagination={false} columns={columns} dataSource={dailyLineRows(lines)} scroll={{ x: keda ? 1300 : 850 }}
+      rowClassName={row => row.isLine ? 'daily-line-total' : row.isShift ? 'daily-shift-total' : 'daily-design-row'} expandable={{ defaultExpandAllRows: false }} />
   </Card>;
 }
 
 function DowntimeDetails({ line, date, onClose }) {
-  const rows = line?.longestDowntimes || [];
-  return <Modal open={Boolean(line)} onCancel={onClose} title={`${line?.line || ''} — Longest Downtimes`} width={1000}
+  const [type, setType] = useState('all');
+  const details = type === 'all' ? line : line?.downtimesByType?.[type];
+  const rows = details?.longestDowntimes || [];
+  return <Modal open={Boolean(line)} onCancel={onClose} title={`${line?.line || ''}${line?.isShift ? ` · ${line.shift}` : ''} — Longest Downtimes`} width={1000}
     footer={<Button onClick={onClose}>Close</Button>} className="daily-stop-modal">
     <p className="daily-muted">{date} · Production day 06:00–06:00 · Asia/Colombo</p>
-    <div className="daily-stop-summary"><div>Total downtime<strong>{fmt(line?.totalDowntimeMinutes)} min</strong></div>
-      <div>Top {rows.length} duration<strong>{fmt(line?.topFiveMinutes)} min</strong></div></div>
-    <p>Five longest recorded stops, ordered by duration.</p>
+    <Segmented aria-label="Downtime type" value={type} onChange={setType} options={[{ label: 'All', value: 'all' }, { label: 'Planned', value: 'planned' }, { label: 'Unplanned', value: 'unplanned' }]} />
+    <div className="daily-stop-summary"><div>{type === 'all' ? 'Total' : type === 'planned' ? 'Planned' : 'Unplanned'} downtime<strong>{fmt(details?.totalDowntimeMinutes)} min</strong></div>
+      <div>Top {rows.length} duration<strong>{fmt(details?.topFiveMinutes)} min</strong></div></div>
+    <p>Five longest {type === 'all' ? '' : `${type} `}recorded stops, ordered by duration.</p>
     <Table size="small" pagination={false} rowKey={(row, i) => `${row.id}:${i}`} dataSource={rows} scroll={{ x: 760 }} columns={[
       { title: '#', key: 'rank', width: 45, render: (_, __, i) => i + 1 },
+      ...(line?.isDepartment ? [{ title: 'Line', dataIndex: 'line', width: 125 }] : []),
       { title: 'Shift', dataIndex: 'shift', width: 80 },
       { title: 'Time period', key: 'time', width: 240, render: (_, row) => <>{formatColomboApiTime(row.from, 'DD MMM HH:mm')} – {formatColomboApiTime(row.to, 'DD MMM HH:mm')}
         </> },
       { title: 'Duration', dataIndex: 'durationMinutes', width: 105, render: v => <strong>{fmt(v)} min</strong> },
       { title: 'Entered reason', key: 'reason', render: (_, row) => <>{row.reason || <Tag color="gold">Reason not entered</Tag>}
         <div className="daily-muted">{[row.downtimeType, row.plannedCategory, row.machine].filter(Boolean).join(' · ')}</div></> },
-    ]} locale={{ emptyText: 'No recorded downtime for this production day.' }} />
+    ]} locale={{ emptyText: details ? 'No recorded downtime for this selection.' : 'Downtime breakdown is not available. Update the daily report API and refresh.' }} />
   </Modal>;
 }
 
@@ -160,9 +167,9 @@ export default function DailyProductionReport() {
             return part > 0 ? <Tooltip key={label} title={`${label}: ${fmt(part)}%`}><span style={{ width: `${part}%`, background: color }}>{part >= 12 ? `${fmt(part, 1)}%` : ''}</span></Tooltip> : null;
           })}</div>}</Metric>
       </div>
-      <LineSection key={`glaze:${date}:${revision}`} title="Glaze Lines" lines={data.lines.glaze} onDowntime={setSelectedLine} />
-      <LineSection key={`kilns:${date}:${revision}`} title="Kilns" lines={data.lines.kilns} onDowntime={setSelectedLine} />
-      <LineSection key={`keda:${date}:${revision}`} title="Keda Lines" lines={data.lines.keda} keda onDowntime={setSelectedLine} />
+      <LineSection key={`glaze:${date}:${revision}`} title="Glaze Lines" tone="green" lines={data.lines.glaze} onDowntime={setSelectedLine} />
+      <LineSection key={`kilns:${date}:${revision}`} title="Kilns" tone="kiln" lines={data.lines.kilns} onDowntime={setSelectedLine} />
+      <LineSection key={`keda:${date}:${revision}`} title="Keda Lines" tone="sorted" lines={data.lines.keda} keda onDowntime={setSelectedLine} />
       <div className="daily-bottom"><Card title="Production by Shift"><ReactECharts option={chart} notMerge style={{ height: 280 }} /></Card>
         <Card className="daily-energy-card" title="Energy Consumption"><div className="daily-energy-total"><strong>{fmt(energy.totalKwh)} kWh</strong><Change value={energy.changePercent} differenceKwh={energy.differenceKwh} lowerIsBetter /></div>
           <Table size="small" pagination={false} rowKey="key" scroll={{ x: 440 }} dataSource={[
@@ -171,7 +178,7 @@ export default function DailyProductionReport() {
             { title: 'Usage', key: 'usage', align: 'right', render: (_, r) => <div>{fmt(energy[`${r.key}Kwh`])} kWh{energy.totalKwh > 0 && energy[`${r.key}Kwh`] != null && <Progress showInfo={false} size="small" percent={energy[`${r.key}Kwh`] / energy.totalKwh * 100} strokeColor={{ day: '#16a34a', peak: '#3b82f6', offPeak: '#ec4899' }[r.key]} />}</div> },
             { title: 'Daily change', key: 'change', align: 'right', render: (_, r) => <Change value={energy[`${r.key}ChangePercent`]} differenceKwh={energy[`${r.key}DifferenceKwh`]} lowerIsBetter caption="" /> }]} />
         </Card></div>
-      <DowntimeDetails line={selectedLine} date={date} onClose={() => setSelectedLine(null)} />
+      <DowntimeDetails key={`${selectedLine?.line}:${selectedLine?.shift || 'day'}`} line={selectedLine} date={date} onClose={() => setSelectedLine(null)} />
     </> : !error && <Empty description="No daily report available" />}
   </div>;
 }

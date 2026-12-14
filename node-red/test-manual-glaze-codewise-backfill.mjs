@@ -19,7 +19,7 @@ assert(!('lineStats.quality' in result[0].payload[1].$set));assert(!('lineStats.
 assert(!('lineStats.updatedAt' in result[0].payload[1].$set));
 msg.payload={acknowledged:true,matchedCount:1};assert.equal(backfillSaved(msg).payload.saved,true);
 msg.payload={acknowledged:true,matchedCount:0};assert.throws(()=>backfillSaved(msg));
-for(const change of [m=>{m.payload=[];},m=>{m.payload[1]._value=8499;},m=>{m.payload[1]._value=999;},m=>{m.payload[1].tileSize='';},m=>{m.payload[1].designCode='';}]){
+for(const change of [m=>{m.payload=[];},m=>{m.payload[1]._value=8498;},m=>{m.payload[1]._value=999;},m=>{m.payload[1].tileSize='';},m=>{m.payload[1].designCode='';}]){
  const bad=prepared();change(bad);assert.throws(()=>validateBackfillRows(bad));
 }
 const exists=backfillLookup({});exists.payload=[structuredClone(doc)];exists.payload[0].lineStats.codeWiseProduction=[{designCode:'existing'}];assert.throws(()=>backfillQuery(exists));
@@ -31,6 +31,26 @@ stale.backfillIgnoreRollbacks=true;
 const repaired=calculate(stale,node,global);const preview=finishBackfillCalculation(repaired);
 assert.equal(preview[1].payload.tileCount,8500);assert.equal(preview[1].payload.diagnostics.ignoredRollbacks,1);assert(preview[1].payload.warning);
 const tail=prepared();tail.backfillIgnoreRollbacks=true;tail.payload.push({...rows[1],_time:'2026-12-10T16:29:59.500Z',_value:0});
-assert.throws(()=>validateBackfillRows(tail),/do not agree/);
+assert.throws(()=>validateBackfillRows(tail),/Final Influx reading/);
+const oneMissing=prepared(true);oneMissing.backfillDocument.lineStats.tileCount=10317;oneMissing.backfillDocument.lineStats.production=1857.06;oneMissing.payload[1]._value=10316;
+const adjustment=finishBackfillCalculation(calculate(oneMissing,node,global))[0];
+assert.equal(adjustment.backfillPreview.tileCount,10317);assert.equal(adjustment.backfillPreview.productionSqm,1857.06);
+assert.equal(adjustment.backfillPreview.diagnostics.maxCount,10316);assert.equal(adjustment.backfillPreview.diagnostics.lastRecordedCount,10316);
+assert.equal(adjustment.backfillPreview.diagnostics.countAdjustment,1);assert.equal(adjustment.backfillPreview.diagnostics.adjustedDesignCode,'B');
+assert.equal(adjustment.backfillPreview.codeWiseProduction[1].tileCount,9317);
+const adjustedSet=adjustment.payload[1].$set;
+assert.equal(adjustedSet['lineStats.codeWiseStatus'],'complete');assert.equal(adjustedSet['lineStats.codeWiseBackfill'].countAdjustment,1);
+assert.equal(adjustment.payload[0]['lineStats.tileCount'],10317);assert.equal(adjustment.payload[0]['lineStats.codeWiseLeaseToken'],null);
+assert(!('lineStats.tileCount' in adjustedSet));assert(!('lineStats.production' in adjustedSet));assert(!('lineStats.quality' in adjustedSet));
+assert('lineStats.codeWiseNextRetryAt' in adjustment.payload[1].$unset);
+const oneExtra=prepared();oneExtra.payload[1]._value=8501;
+const clipped=finishBackfillCalculation(calculate(oneExtra,node,global))[1].payload;
+assert.equal(clipped.tileCount,8500);assert.equal(clipped.diagnostics.countAdjustment,-1);assert.equal(clipped.codeWiseProduction[1].tileCount,7500);
+const repeated=prepared();repeated.payload[1]._value=8499;repeated.payload.push({...repeated.payload[1],_time:'2026-12-10T16:29:59.500Z',designCode:'Changed-without-output'});
+assert.equal(finishBackfillCalculation(calculate(repeated,node,global))[1].payload.diagnostics.adjustedDesignCode,'B');
+const wrongArea=prepared();wrongArea.payload[1]._value=8499;wrongArea.backfillDocument.lineStats.production=1531;
+assert.throws(()=>finishBackfillCalculation(calculate(wrongArea,node,global)),/Calculated totals/);
+const lease=backfillLookup({});lease.payload=[structuredClone(doc)];lease.payload[0].lineStats.codeWiseLeaseUntil=new Date(Date.now()+60000);
+assert.throws(()=>backfillQuery(lease),/automatic code-wise rebuild/);
 const invalid=prepared();invalid.payload[0]._time='bad';assert.throws(()=>validateBackfillRows(invalid),/timestamp/);
 console.log('PASS: preview without writing, guarded exact-ID apply, 8500/1530 totals, normalized sizes, preserved quality/base statistics, no upsert/automatic run, missing metadata/count mismatch/rollback/duplicates/existing-data rejection and acknowledgement checks. Mocked only.');

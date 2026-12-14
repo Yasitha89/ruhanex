@@ -42,6 +42,14 @@
   color: rgba(0, 0, 0, 0.45);
   margin-top: -6px;
 }
+.energy-panel-currents { max-width: 280px; margin: 14px auto 0; padding: 12px 14px; border: 1px solid #e1eaf5; border-radius: 10px; background: #f8fbff; }
+.energy-panel-current-heading { color: #687b91; font-size: 12px; font-weight: 600; margin-bottom: 6px; }
+.energy-panel-currents dl { margin: 0; }
+.energy-panel-currents dl > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 7px 0; }
+.energy-panel-currents dl > div + div { border-top: 1px solid #e1eaf5; }
+.energy-panel-currents dt { color: #52647b; font-size: 12px; }
+.energy-panel-currents dd { margin: 0; color: #102544; font-size: 19px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.energy-panel-currents dd small { color: #687b91; font-size: 12px; font-weight: 500; }
 .energy-maximum-demand { max-width: 280px; margin: 14px auto 0; padding: 14px 12px; border: 1px solid #e1eaf5; border-radius: 10px; background: #f8fbff; text-align: center; }
 .energy-demand-heading { font-size: 12px; font-weight: 600; color: #52647b; display: flex; justify-content: center; align-items: center; gap: 7px; }
 .energy-demand-value { margin-top: 5px; color: #102544; font-size: 26px; font-weight: 700; line-height: 1.4; }

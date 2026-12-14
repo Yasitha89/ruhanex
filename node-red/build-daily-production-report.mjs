@@ -35,4 +35,6 @@ fs.writeFileSync(new URL('./daily-production-report.sorted-comparison.patch.flow
 fs.writeFileSync(new URL('./daily-production-report.energy-difference.patch.flow.json',import.meta.url),JSON.stringify(nodes.filter(n=>n.id==='rx_daily_format'),null,2)+'\n');
 fs.writeFileSync(new URL('./daily-production-report.planned-target.patch.flow.json',import.meta.url),JSON.stringify(nodes.filter(n=>['rx_daily_prepare','rx_daily_format'].includes(n.id)),null,2)+'\n');
 fs.writeFileSync(new URL('./daily-production-report.seven-day-trend.patch.flow.json',import.meta.url),JSON.stringify(nodes.filter(n=>['rx_daily_prepare','rx_daily_format'].includes(n.id)),null,2)+'\n');
+fs.writeFileSync(new URL('./daily-production-report.shift-breakdown.patch.flow.json',import.meta.url),JSON.stringify(nodes.filter(n=>n.id==='rx_daily_format'),null,2)+'\n');
+fs.writeFileSync(new URL('./daily-production-report.downtime-types.patch.flow.json',import.meta.url),JSON.stringify(nodes.filter(n=>n.id==='rx_daily_format'),null,2)+'\n');
 console.log('Generated new GET /api/reports/daily-production flow; existing authentication/energy endpoints unchanged. No credentials included.');

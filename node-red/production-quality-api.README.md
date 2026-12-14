@@ -21,7 +21,7 @@ The endpoint accepts trusted `X-Ruhanex-User` and `X-Ruhanex-Role` from your exi
 | `line` | Required: `Keda 1`, `Keda 2` or `Keda 3` |
 | `date` | Shift start date, `YYYY-MM-DD`; `shiftDate` is also accepted |
 | `shift` | `06-14`, `14-22` or `22-06` |
-| `category` | Optional `1`, `2` or `3`: also populate the selected `drilldown` object |
+| `category` | Optional `1`, `2`, `3` or `other`: also populate the selected `drilldown` object |
 | `device` | Optional registered quality sensor ID, to resolve multiple matches |
 
 Omit both date and shift for the current Colombo shift. Provide both from the dashboard's date/shift dropdowns for a selected historical/current shift. Night shifts use the date they began at 22:00. Future shifts are rejected. Before the requested shift ends, data comes from Influx up to the request timestamp. At and after the shift end, data comes from the matching Mongo document. No current-shift data is substituted for a historical request.
@@ -38,7 +38,9 @@ Use the same public API base/proxy as the other dashboard calls. The path above 
 
 ## Response and frontend binding
 
-The response contains **all three category drill-downs**. A slice click can use the already downloaded `categories` array, avoiding another API request. An optional category request provides the same selected object in `drilldown`.
+The response contains **all four category drill-downs**, including `category:'other'` for Undetected / unclassified. Grade 0 is undetected; slots without a recognised catalogue category are unclassified. Their actual grade numbers, assigned names when available, boxes and tiles are retained under `categories[].designs[].grades`. A slice click can use the already downloaded `categories` array, avoiding another API request. An optional category request provides the same selected object in `drilldown`.
+
+For an existing endpoint, import **production-quality-api.other-grades.patch.flow.json** and update its three matching Function nodes: **Validate session identity / Keda / shift**, **Saved historical category / design / grade chart**, and **Three categories + design/grade drilldowns**. Preserve existing wiring. Do not add a second HTTP endpoint. The full **production-quality-api.flow.json** also includes this fix. Older shifts without per-grade snapshots retain design totals only.
 
 ```javascript
 {

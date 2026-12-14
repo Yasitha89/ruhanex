@@ -71,12 +71,13 @@ from(bucket:"energy_monitoring")
     meta.timings.energyMs=Date.now()-meta.stageAt;
     const warn=text=>{if(!warnings.includes(text))warnings.push(text);};
     for(const doc of docs){const s=doc.lineStats,key=JSON.stringify([s.lineName,s.shiftDate,s.shift]);if(seen.has(key))throw Error('Duplicate line/date/shift summaries; resolve duplicates before reporting.');seen.add(key);if(!SHIFTS.includes(s.shift))throw Error('Invalid saved shift identity.');}
-    function day(date,details=false){
+    function day(date,details=false,shiftFilter=null){
       const output={lines:[],greenProductionSqm:0,kilnOutputSqm:0,sortedOutputSqm:0,sortedInputProductionSqm:0,firstQualityOutputSqm:0,quality:emptyQuality(),missingShifts:[],qualityIncomplete:false,productionIncomplete:false};
+      const shiftDays=details&&!shiftFilter?SHIFTS.map(shift=>({shift,report:day(date,true,shift)})):null;
       const activeLines=lines.filter(line=>!optionalLines.includes(line)||docs.some(d=>d.lineStats.lineName===line&&d.lineStats.shiftDate===date));
       for(const line of activeLines){
-        const selected=docs.filter(d=>d.lineStats.lineName===line&&d.lineStats.shiftDate===date).map(d=>d.lineStats);
-        const missing=SHIFTS.filter(shift=>!selected.some(s=>s.shift===shift));output.missingShifts.push(...missing.map(shift=>({line,shift,date})));
+        const selected=docs.filter(d=>d.lineStats.lineName===line&&d.lineStats.shiftDate===date&&(!shiftFilter||d.lineStats.shift===shiftFilter)).map(d=>d.lineStats);
+        const missing=(shiftFilter?[shiftFilter]:SHIFTS).filter(shift=>!selected.some(s=>s.shift===shift));output.missingShifts.push(...missing.map(shift=>({line,shift,date})));
         const keda=line.startsWith('Keda'),designs=new Map();
         let input=0,production=0,target=0,targetTiles=0,targetMissing=false,targetTilesMissing=false,downtime=0,firstArea=0,qTotals=emptyQuality(),qIncomplete=false,invalid=false,designIncomplete=false;
         let measuredShifts=0,outputShifts=0,areaEntries=0;
@@ -134,13 +135,19 @@ from(bucket:"energy_monitoring")
           designs:details?[...designs.values()].map(d=>({...d,inputProductionSqm:round(d.inputProductionSqm),outputProductionSqm:keda&&!d.measuredEntries?null:round(d.outputProductionSqm),firstQualityOutputSqm:keda&&d.measuredEntries?round(d.firstQualityOutputSqm):null,
             firstQualityPercent:keda&&d.measuredEntries?pct(d.firstTiles,d.totalTiles):null,normalDamagePercent:keda&&d.measuredEntries?pct(d.normalDamageTiles,d.totalTiles):null,cutDamagePercent:keda&&d.measuredEntries?pct(d.cutDamageTiles,d.totalTiles):null})):[]};
         if(details){
-          row.longestDowntimes=meta.stops.filter(s=>s.line===line&&s.date===meta.date).map(s=>{
+          if(shiftDays)row.shifts=shiftDays.map(({shift,report})=>({shift,...report.lines.find(item=>item.line===line)}));
+          const stops=meta.stops.filter(s=>s.line===line&&s.date===meta.date&&(!shiftFilter||s.shift===shiftFilter)).map(s=>{
             const originalStart=number(s.stopStart_ts),originalEnd=s.stopStop_ts==null?null:number(s.stopStop_ts);
             if(originalStart===null||originalEnd===null||originalEnd<=originalStart)return null;
             const a=Math.max(originalStart,Date.parse(meta.from)),b=Math.min(originalEnd,Date.parse(meta.to));if(b<=a)return null;
-            return {id:String(s._id),shift:s.shift,from:new Date(a).toISOString(),to:new Date(b).toISOString(),durationMinutes:round((b-a)/60000),reason:String(s.reason||'').trim()||null,downtimeType:s.downtimeType||null,plannedCategory:s.plannedCategory||null,machine:s.machine||s.machineCode||null,clipped:a!==originalStart||b!==originalEnd,openInSource:originalEnd===null};
-          }).filter(Boolean).sort((a,b)=>b.durationMinutes-a.durationMinutes||a.from.localeCompare(b.from)).slice(0,5);
+            return {id:String(s._id),line:s.line,shift:s.shift,from:new Date(a).toISOString(),to:new Date(b).toISOString(),durationMinutes:round((b-a)/60000),reason:String(s.reason||'').trim()||null,downtimeType:String(s.downtimeType||'').trim().toLowerCase()||null,plannedCategory:s.plannedCategory||null,machine:s.machine||s.machineCode||null,clipped:a!==originalStart||b!==originalEnd,openInSource:originalEnd===null};
+          }).filter(Boolean).sort((a,b)=>b.durationMinutes-a.durationMinutes||a.from.localeCompare(b.from));
+          row.longestDowntimes=stops.slice(0,5);
           row.topFiveMinutes=round(row.longestDowntimes.reduce((n,s)=>n+s.durationMinutes,0));
+          row.downtimesByType=Object.fromEntries(['planned','unplanned'].map(type=>{
+            const matches=stops.filter(s=>s.downtimeType===type),longestDowntimes=matches.slice(0,5);
+            return [type,{longestDowntimes,stopCount:matches.length,totalDowntimeMinutes:round(matches.reduce((n,s)=>n+s.durationMinutes,0)),topFiveMinutes:round(longestDowntimes.reduce((n,s)=>n+s.durationMinutes,0))}];
+          }));
         }
         output.lines.push(row);
         if(!complete)output.productionIncomplete=true;

@@ -1,5 +1,11 @@
 # Daily production meeting report API
 
+## Planned / unplanned downtime details
+
+Import `daily-production-report.downtime-types.patch.flow.json`, replacing only **Build daily/design/quality/energy/top-five response** (`rx_daily_format`) with existing wiring. Each line and shift now returns `downtimesByType.planned` and `.unplanned`, containing `longestDowntimes` (up to five), `totalDowntimeMinutes`, `topFiveMinutes` and `stopCount`. Filtering occurs before taking the five longest, using all valid stops from the existing Mongo query. Missing/unknown downtime types remain in All only, never silently classified as unplanned. Each returned stop includes its line name. No additional database queries are added.
+
+The downtime modal has All / Planned / Unplanned selectors. Department heading buttons combine the per-line top fives for the chosen type and take the longest five across the department; this preserves the true department top five without sending every stop. Filtered totals sum recorded durations of that type; All retains the saved-summary total. Department and shift selections reset the modal to All. Existing shift expansion and other daily report fields remain available.
+
 ## Seven-day KPI trends
 
 Import `daily-production-report.seven-day-trend.patch.flow.json` and replace both prepare/query-builder and formatter nodes. The single Mongo shift read now starts at the earlier of month start or selected date minus six days; no per-day API/database calls are added. Existing energy/stoppage queries are unchanged.
@@ -135,3 +141,11 @@ Local tests cover role/date validation, completed-day boundaries, production/des
 After importing, request a completed date through the authenticated application proxy. Compare energy with existing `/api/getHistoricalEnergyUsage` over the **same 06:00–06:00 timestamps**, ATS1 devices 1,3,5; compare each tariff with the existing daily-window parameters. Compare each of the three selected shifts against its Mongo summary, and inspect any coverage warnings before relying on the report.
 
 Recommended read indexes, if absent (not created by this flow): `shifts` on `lineStats.lineName, lineStats.shiftDate, lineStats.shift`; `stoppages` on `line, stopStart_ts`. Review duplicates before introducing any unique index. Existing authoritative line totals can differ slightly from individually rounded design rows; input allocation validation tolerates 0.05 m² per shift.
+# Shift-level line expansion
+
+Import `daily-production-report.shift-breakdown.patch.flow.json` to replace the existing **Build daily/design/quality/energy/top-five response** Function (`rx_daily_format`), preserving its wiring. The complete flow also includes this change. No new endpoint or database query is required.
+
+Each `lines.glaze[]`, `lines.kilns[]` and `lines.keda[]` entry now includes `shifts[]` in 06-14, 14-22, 22-06 order. Each shift has its own output, planned target, achievement percentage, downtime, quality percentages and `designs[]`. Keda output remains measured quality-sensor output; missing shift or quality data stays null. Mixed-size shifts retain a null square-metre target when it cannot be calculated reliably. Existing daily totals and daily design arrays remain available.
+
+The frontend expands line → shift → design. Shift downtime buttons show the five longest recorded stops for that shift; line buttons retain the daily list.
+

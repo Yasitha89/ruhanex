@@ -1,0 +1,17 @@
+[
+  {
+    "id": "rx_qapi_error",
+    "z": "rx_quality_chart_api_tab",
+    "type": "function",
+    "name": "Safe quality API error",
+    "func": "node.warn({\n  message:'Quality chart API failed',\n  source:msg.error?.source?.name||'unknown node',\n  sourceNodeId:msg.error?.source?.id||null,\n  error:String(msg.error?.message||msg.error||'No error detail supplied').slice(0,2000),\n  line:msg.qualityApi?.line||null,\n  shiftDate:msg.qualityApi?.shiftDate||null,\n  shift:msg.qualityApi?.shift||null\n});\nmsg.statusCode=503;\nmsg.headers={'Content-Type':'application/json','Cache-Control':'no-store'};\nmsg.payload={success:false,error:'Quality data is temporarily unavailable. Please retry.'};\ndelete msg.qualityApiGrades;\nreturn msg;",
+    "outputs": 1,
+    "wires": [
+      [
+        "rx_qapi_response"
+      ]
+    ],
+    "x": 760,
+    "y": 480
+  }
+]
