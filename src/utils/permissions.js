@@ -6,7 +6,7 @@ export function canExportProduction(role) {
   return ["Admin", "Manager"].includes(role);
 }
 const productionPaths = ["/dashboard", "/keda1", "/keda2", "/keda3", "/kiln1", "/kiln2", "/gl1", "/gl3"];
-const managerPaths = ["/settings", "/historical_data", "/production_breakdown", "/daily_monitoring", "/historical_data_energy", "/energyoverview", "/energydashboard", "/energy_live", "/process/milling/temperature"];
+const managerPaths = ["/settings", "/historical_data", "/production_breakdown", "/daily_monitoring", "/designs_report", "/historical_data_energy", "/energyoverview", "/energydashboard", "/energy_live", "/process/milling/temperature"];
 const adminPaths = ["/device_administration", "/line_administration", "/production_master_data", "/users"];
 export function canAccessPage(role, path, username) {
   const group = operatorGroup(role, username);

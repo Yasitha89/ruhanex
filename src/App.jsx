@@ -18,6 +18,7 @@ import GlazeLine3 from "./pages/GlazeLine3";
 import HistoricalReport from "./pages/HistoricalReport";
 import ProductionBreakdownReport from "./pages/ProductionBreakdownReport";
 import DailyProductionReport from "./pages/DailyProductionReport";
+import DesignsReport from "./pages/DesignsReport";
 import MillingTemperature from "./pages/MillingTemperature";
 import EnergyDashboard from "./pages/EnergyDashboard";
 import EnergyOverview from "./pages/EnergyOverview";
@@ -56,6 +57,7 @@ function App() {
           <Route path="historical_data" element={<HistoricalReport />} />
           <Route path="production_breakdown" element={<ProductionBreakdownReport />} />
           <Route path="daily_monitoring" element={<DailyProductionReport />} />
+          <Route path="designs_report" element={<DesignsReport />} />
           <Route path="process/milling/temperature" element={<MillingTemperature />} />
           <Route
             path="settings"

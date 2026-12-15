@@ -18,7 +18,7 @@ export default function Sidebar() {
   if (group) return <Menu theme="dark" mode="inline" selectedKeys={[location.pathname]}
     items={group.lines.map(([id, label]) => ({ key: operatorPath(group.key, id), label, icon: <AppstoreOutlined />, onClick: () => navigate(operatorPath(group.key, id)) }))} />;
   const filterMenu = (items) => items.filter((item) => {
-    if (item.key === 'daily_monitoring') return ['Admin', 'Manager'].includes(user.role);
+    if (['daily_monitoring', 'designs_report'].includes(item.key)) return ['Admin', 'Manager'].includes(user.role);
     if (user.role === "Engineer") return ["dashboard", "production", "process", "milling", "energy", "energy_overview", "energy_meter", "energy_live", "keda1", "keda2", "keda3", "kiln1", "kiln2", "gl1", "gl3"].includes(item.key);
     if (["Line Supervisor", "JE"].includes(user.role)) return ["dashboard", "production", "keda1", "keda2", "keda3", "kiln1", "kiln2", "gl1", "gl3"].includes(item.key);
     return user.role === "Admin" || !["administration", "users"].includes(item.key);
@@ -52,6 +52,8 @@ export default function Sidebar() {
         return "production_breakdown";
       case "/daily_monitoring":
         return "daily_monitoring";
+      case "/designs_report":
+        return "designs_report";
       case "/process/milling/temperature":
         return "milling";
       case "/historical_data_energy":
@@ -168,6 +170,11 @@ export default function Sidebar() {
               key: 'daily_monitoring',
               label: 'Daily Report',
               onClick: () => navigate('/daily_monitoring'),
+            },
+            {
+              key: 'designs_report',
+              label: 'Designs Report',
+              onClick: () => navigate('/designs_report'),
             },
             {
               key: "production_history",

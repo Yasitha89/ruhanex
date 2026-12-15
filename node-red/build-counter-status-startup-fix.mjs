@@ -1,0 +1,17 @@
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import {parseCounterStatus,counterStatusStep} from './counter-sensor-status.mjs';
+if(!process.argv[2])throw Error('Supply the attached counter status/restore flow JSON.');
+const source=JSON.parse(fs.readFileSync(process.argv[2],'utf8').replace(/^\uFEFF/,''));
+const find=id=>{const node=source.find(n=>n.id===id);assert(node,id);return structuredClone(node);};
+const status=find('e7854d62c23ddcbf');
+status.func=[parseCounterStatus.toString(),counterStatusStep.toString(),'return counterStatusStep(msg,flow,global,node,Date.now());'].join('\n');
+const processor=find('5b2940b2f4f1eace');
+const marker='state.lastSeen = now;';assert.equal(processor.func.split(marker).length,2);
+processor.func=processor.func.replace(marker,marker+'\n// Valid live telemetry confirms connectivity without changing production timing.\nstate.sensorStatus = "Online";\nstate.lastTelemetrySeen = now;');
+const tick=find('1147be3541d4e79b');
+Object.assign(tick,{name:'Release buffered counter status after config loads',props:[{p:'counterStatusAction',v:'tick',vt:'str'}],repeat:'5',once:true,onceDelay:1,payload:'',payloadType:'date',topic:''});
+const patch=[status,processor,tick];
+for(const node of patch.filter(n=>n.type==='function'))new Function('msg','flow','global','node','Buffer',node.func);
+fs.writeFileSync(new URL('./counter-status-startup.patch.flow.json',import.meta.url),JSON.stringify(patch,null,2)+'\n');
+console.log('Generated three replacement nodes using attached IDs and wiring. No MQTT publishing, config changes or count corrections.');

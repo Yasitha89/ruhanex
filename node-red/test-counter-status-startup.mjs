@@ -1,0 +1,38 @@
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import {parseCounterStatus,counterStatusStep} from './counter-sensor-status.mjs';
+const nodes=JSON.parse(fs.readFileSync(new URL('./counter-status-startup.patch.flow.json',import.meta.url)));
+const status=nodes.find(n=>n.id==='e7854d62c23ddcbf'),process=nodes.find(n=>n.id==='5b2940b2f4f1eace'),tick=nodes.find(n=>n.id==='1147be3541d4e79b');
+assert.deepEqual(status.wires,[['d8880cb03ff635db','rx_debug26_prepare']]);assert.equal(tick.repeat,'5');assert.equal(tick.props[0].p,'counterStatusAction');
+const generated=new Function('msg','flow','global','node','Buffer','Date',status.func);
+for(const execute of [(msg,f,g,n,time)=>counterStatusStep(msg,f,g,n,time),(msg,f,g,n,time)=>generated(msg,f,g,n,Buffer,{now:()=>time})]){
+  const store=new Map(),globals=new Map(),warnings=[];
+  const flow={get:key=>store.get(key),set:(key,value)=>store.set(key,value)},global={get:key=>globals.get(key)},node={warn:text=>warnings.push(text),status(){}};
+  const online={topic:'RX-CNT/1001/status',payload:Buffer.from('online'),retain:true};
+  assert.equal(execute(online,flow,global,node,1000),null);assert.equal(warnings.length,0);assert.equal(store.get('pendingCounterStatus')['RX-CNT-1001'].sensorStatus,'Online');
+  globals.set('counterConfig',{'RX-CNT-1001':{enabled:true,line:'Glaze Line 1'}});globals.set('counterConfigReady',true);
+  const out=execute({counterStatusAction:'tick'},flow,global,node,6000);
+  assert.equal(out[0][0].payload.sensorStatus,'Online');assert.equal(out[0][0].statusReceivedAt,1000);assert.equal(out[0][0].retain,true);
+  assert.equal(store.get('counters')['RX-CNT-1001'].lastSeen,null);assert.equal(store.get('counters')['RX-CNT-1001'].previousRaw,null);
+  assert.equal(execute({counterStatusAction:'tick'},flow,global,node,11000),null);
+  const state=store.get('counters')['RX-CNT-1001'];Object.assign(state,{shiftCount:50,deviceCount:100,previousRaw:123,previousBootId:'boot',lastSignal:1500});
+  execute({...online,payload:{status:'online'},retain:false},flow,global,node,12000);assert.equal(state.lastSeen,12000);
+  execute({...online,payload:'offline',retain:false},flow,global,node,13000);assert.equal(state.sensorStatus,'Offline');
+  assert.equal(state.shiftCount,50);assert.equal(state.previousRaw,123);assert.equal(state.lastSignal,1500);
+  assert.equal(execute({...online,payload:'bad'},flow,global,node,14000),null);assert.equal(state.sensorStatus,'Offline');
+  globals.set('counterConfigReady',false);execute({...online,payload:'online'},flow,global,node,15000);execute({...online,payload:'offline'},flow,global,node,16000);
+  globals.set('counterConfigReady',true);assert.equal(execute({counterStatusAction:'tick'},flow,global,node,17000)[0][0].payload.sensorStatus,'Offline');
+  globals.set('counterConfigReady',false);execute({...online,payload:'offline'},flow,global,node,18000);state.lastTelemetrySeen=19000;state.sensorStatus='Online';
+  globals.set('counterConfigReady',true);assert.equal(execute({counterStatusAction:'tick'},flow,global,node,20000),null);assert.equal(state.sensorStatus,'Online');
+  globals.set('counterConfig',{});execute(online,flow,global,node,21000);assert(warnings.some(w=>w.includes('Unknown counter')));
+  globals.set('counterConfig',{'RX-CNT-1001':{enabled:false}});assert.equal(execute(online,flow,global,node,22000),null);
+}
+assert.equal(parseCounterStatus('"online"'),'Online');assert.equal(parseCounterStatus({state:false}),'Offline');assert.equal(parseCounterStatus('nonsense'),null);
+const context=new Map([['counters',{'RX-CNT-1001':{sensorStatus:'Offline',shiftCount:10,deviceCount:10,previousRaw:100,previousBootId:'b',shiftName:'06-14',shiftDate:'2026-12-15',lastSignal:99}}]]);
+const flow={get:key=>context.get(key),set:(key,value)=>context.set(key,value)},global={get:key=>key==='counterConfig'?{'RX-CNT-1001':{enabled:true,line:'Glaze Line 1'}}:{}};
+const run=new Function('msg','flow','global','node',process.func);
+run({topic:'RX-CNT/1001/telemetry',payload:{count:100,boot_id:'b'}},flow,global,{warn(){},status(){}});
+const state=context.get('counters')['RX-CNT-1001'];assert.equal(state.sensorStatus,'Online');assert.equal(state.shiftCount,10);assert.equal(state.lastSignal,99);assert(state.lastTelemetrySeen>0);
+run({topic:'RX-CNT/1001/telemetry',payload:{count:103,boot_id:'b'}},flow,global,{warn(){},status(){}});assert.equal(state.shiftCount,13);
+state.sensorStatus='Offline';run({topic:'RX-CNT/1001/telemetry',payload:{count:'bad',boot_id:'b'}},flow,global,{warn(){},status(){}});assert.equal(state.sensorStatus,'Offline');
+console.log('PASS: startup-before-config buffering, timer replay, retained semantics, latest status wins, preserved baselines/counts, live heartbeat recovery, no fake production signal, invalid/disabled/unknown handling and original wiring. Mocked only.');

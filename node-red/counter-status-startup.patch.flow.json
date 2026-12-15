@@ -1,0 +1,73 @@
+[
+  {
+    "id": "e7854d62c23ddcbf",
+    "type": "function",
+    "z": "e5489573e203f3d0",
+    "name": "Update Sensor Status",
+    "func": "function parseCounterStatus(value) {\n  if(Buffer.isBuffer(value))value=value.toString();\n  if(typeof value==='string'){const raw=value.trim();try{value=JSON.parse(raw);}catch{value=raw;}}\n  if(value&&typeof value==='object')value=value.status??value.state??value.sensorStatus;\n  const text=String(value??'').trim().toLowerCase();\n  if(['online','connected','1','true'].includes(text))return 'Online';\n  if(['offline','disconnected','0','false'].includes(text))return 'Offline';\n  return null;\n}\nfunction counterStatusStep(msg,flow,global,node,now=Date.now()) {\n  const pending=flow.get('pendingCounterStatus')||{};\n  if(msg.counterStatusAction!=='tick'){\n    const match=/^RX-CNT\\/([A-Za-z0-9_-]+)\\/status$/.exec(String(msg.topic||''));\n    if(!match)return null;\n    const id='RX-CNT-'+match[1],status=parseCounterStatus(msg.payload);\n    if(!status){node.warn('Invalid counter sensor status for '+id);return null;}\n    if(!pending[id]&&Object.keys(pending).length>=1000){node.warn('Counter status startup buffer is full.');return null;}\n    pending[id]={device:id,sensorStatus:status,observedAt:now,retained:msg.retain===true,topic:msg.topic};\n    flow.set('pendingCounterStatus',pending);\n  }\n  // Retained MQTT messages can arrive before either Mongo config query finishes.\n  if(global.get('counterConfigReady')!==true)return null;\n  const config=global.get('counterConfig')||{},counters=flow.get('counters')||{},outputs=[];\n  for(const [id,event]of Object.entries(pending)){\n    delete pending[id];\n    const cfg=config[id];\n    if(!cfg){node.warn('Unknown counter status device: '+id);continue;}\n    if(cfg.enabled!==true)continue;\n    const state=counters[id]||{shiftCount:0,deviceCount:0,previousRaw:null,previousBootId:null,lastSignal:null,lastSeen:null,sensorStatus:'Unknown',shiftName:null,shiftDate:null};\n    // Do not overwrite newer live telemetry with an older buffered observation.\n    if(Number(state.lastTelemetrySeen||0)>event.observedAt)continue;\n    state.sensorStatus=event.sensorStatus;\n    state.statusObservedAt=event.observedAt;\n    state.statusRetained=event.retained;\n    // A replayed broker status is not a fresh production/telemetry timestamp.\n    if(event.sensorStatus==='Online'&&!event.retained)state.lastSeen=Math.max(Number(state.lastSeen)||0,event.observedAt);\n    counters[id]=state;\n    outputs.push({topic:event.topic,retain:event.retained,statusReceivedAt:event.observedAt,payload:{device:id,receivedStatus:event.sensorStatus.toLowerCase(),sensorStatus:event.sensorStatus,lastSeen:state.lastSeen??null,statusObservedAt:event.observedAt,retained:event.retained}});\n  }\n  flow.set('counters',counters);flow.set('pendingCounterStatus',pending);\n  if(outputs.length){const last=outputs.at(-1).payload;node.status({fill:last.sensorStatus==='Online'?'green':'red',shape:'dot',text:last.device+' '+last.sensorStatus});}\n  return outputs.length?[outputs]:null;\n}\nreturn counterStatusStep(msg,flow,global,node,Date.now());",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 590,
+    "y": 460,
+    "wires": [
+      [
+        "d8880cb03ff635db",
+        "rx_debug26_prepare"
+      ]
+    ]
+  },
+  {
+    "id": "5b2940b2f4f1eace",
+    "type": "function",
+    "z": "e5489573e203f3d0",
+    "name": "Process ALL Counters",
+    "func": "const m = String(msg.topic || \"\").match(/^RX-CNT\\/([^/]+)\\/telemetry$/);\nif (!m) return [null, null];\n\nconst deviceId = \"RX-CNT-\" + m[1];\nconst allCfg = global.get(\"counterConfig\") || {};\nconst cfg = allCfg[deviceId];\nif (!cfg || cfg.enabled !== true) return [null, null];\n\nlet data;\ntry {\n    data = typeof msg.payload === \"string\" ? JSON.parse(msg.payload) : msg.payload;\n} catch (e) {\n    node.warn(`${deviceId}: invalid JSON`);\n    return [null, null];\n}\n\nconst raw = Number(data?.count);\nif (\n    !Number.isInteger(raw) ||\n    raw < 0 ||\n    raw > 4294967295 ||\n    data?.boot_id === undefined ||\n    data?.boot_id === null\n) {\n    node.warn(`${deviceId}: invalid payload`);\n    return [null, null];\n}\n\nconst boot = String(data.boot_id);\n\nlet counters = flow.get(\"counters\") || {};\nlet state = counters[deviceId];\nif (!state) return [null, null];\n\nconst now = Date.now();\nstate.lastSeen = now;\n// Valid live telemetry confirms connectivity without changing production timing.\nstate.sensorStatus = \"Online\";\nstate.lastTelemetrySeen = now;\n\nlet delta = 0;\nlet eventType = \"heartbeat\";\n\n// previousRaw + previousBootId are restored ONLY from the current shift.\n// If there is no trustworthy current-shift baseline, the first MQTT\n// message becomes a baseline and is not added to the shift count.\nif (\n    state.previousRaw === null ||\n    state.previousRaw === undefined ||\n    state.previousBootId === null ||\n    state.previousBootId === undefined\n) {\n    delta = 0;\n    eventType = \"initial_sync\";\n}\nelse if (boot !== String(state.previousBootId)) {\n    // A valid current-shift state existed, but the ESP rebooted.\n    // The new raw counter started from zero, therefore its current raw\n    // value represents counts after that reboot.\n    delta = raw;\n    eventType = \"new_boot\";\n}\nelse if (raw >= Number(state.previousRaw)) {\n    delta = raw - Number(state.previousRaw);\n    eventType = delta > 0 ? \"count\" : \"heartbeat\";\n}\nelse {\n    delta = 0;\n    eventType = \"counter_rollback\";\n}\n\nif (!Number.isFinite(delta) || delta < 0 || delta > 10000) {\n    delta = 0;\n    eventType = \"rejected_delta\";\n}\n\nif (delta > 0) {\n    state.shiftCount = Number(state.shiftCount || 0) + delta;\n    state.deviceCount = Number(state.deviceCount || 0) + delta;\n    state.lastSignal = now;\n}\n\nstate.previousRaw = raw;\nstate.previousBootId = boot;\n\ncounters[deviceId] = state;\nflow.set(\"counters\", counters);\n\nconst allLineSettings = global.get(\"lineSettings\") || {};\nconst lineSettings =\n    allLineSettings[cfg.line] ||\n    allLineSettings[String(cfg.line).toLowerCase()] ||\n    {};\n\nconst tileSize = lineSettings.tileSize ?? \"unknown\";\nconst designCode = lineSettings.designCode ?? \"Not Assigned\";\nconst tileCode = lineSettings.tileCode ?? \"unknown\";\nconst productionRunId = String(lineSettings.productionRunId || \"\");\n\nconst display = {\n    topic: cfg.displayTopic || `display/${deviceId}/shiftCount`,\n    payload: JSON.stringify({\n        device: deviceId,\n        line: cfg.line,\n        shift: state.shiftName,\n        shiftDate: state.shiftDate,\n        count: state.shiftCount\n    })\n};\n\nconst influx = {\n    payload: [\n        {\n            shift_count: Number(state.shiftCount || 0),\n            device_count: Number(state.deviceCount || 0),\n            raw_count: Number(raw),\n            count_delta: Number(delta),\n            boot_id: String(boot),\n            last_signal: Number(state.lastSignal || 0)\n        },\n        {\n            device: deviceId,\n            line: String(cfg.line || deviceId),\n            shift: String(state.shiftName || \"\"),\n            shiftDate: String(state.shiftDate || \"\"),\n            tileSize: String(tileSize),\n            designCode: String(designCode),\n            productionRunId: productionRunId,\n            tileCode: String(tileCode),\n            eventType: String(eventType)\n        }\n    ]\n};\n\nnode.status({\n    fill: delta > 0 ? \"green\" : \"blue\",\n    shape: delta > 0 ? \"dot\" : \"ring\",\n    text: `${deviceId} +${delta} shift=${state.shiftCount} raw=${raw}`\n});\n\nreturn [display, influx];",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 820,
+    "y": 360,
+    "wires": [
+      [
+        "8a925c249dd7c218"
+      ],
+      [
+        "d5a9fa13dd63d83c"
+      ]
+    ]
+  },
+  {
+    "id": "1147be3541d4e79b",
+    "type": "inject",
+    "z": "e5489573e203f3d0",
+    "name": "Release buffered counter status after config loads",
+    "props": [
+      {
+        "p": "counterStatusAction",
+        "v": "tick",
+        "vt": "str"
+      }
+    ],
+    "repeat": "5",
+    "crontab": "",
+    "once": true,
+    "onceDelay": 1,
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 350,
+    "y": 580,
+    "wires": [
+      [
+        "e7854d62c23ddcbf"
+      ]
+    ]
+  }
+]

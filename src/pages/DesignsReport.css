@@ -1,0 +1,23 @@
+.designs-report .designs-metrics .ant-card-body { min-height: 145px; gap: 6px; }
+.designs-rankings { margin: 0; display: grid; gap: 8px; }
+.designs-rankings > div { display: grid; grid-template-columns: 75px minmax(0, 1fr); gap: 10px; align-items: baseline; }
+.designs-rankings dt { color: #68778a; font-size: 12px; }
+.designs-rankings dd { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 8px; font-size: 13px; }
+.designs-rankings strong { color: #172b45; overflow-wrap: anywhere; }
+.designs-rankings dd span { color: var(--metric-accent); font-weight: 650; }
+.designs-size-title { font-size: 20px; }
+.designs-size-title small { font-size: 12px; color: #68778a; font-weight: 400; }
+.designs-size-toggle { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.designs-size-toggle > .anticon { font-size: 13px; color: #68778a; transition: transform .15s ease; }
+.designs-size-toggle > .anticon.is-expanded { transform: rotate(90deg); }
+.designs-size-toggle:focus-visible { outline: 2px solid #1677ff; outline-offset: 3px; border-radius: 4px; }
+.designs-code-filter { width: 230px; max-width: 100%; }
+.designs-global-filter { width: 250px; max-width: 100%; }
+.designs-size-section .ant-table-cell { font-variant-numeric: tabular-nums; }
+@media(max-width:600px) {
+  .designs-report .designs-size-section .ant-card-head-wrapper { align-items: flex-start; flex-direction: column; gap: 10px; padding: 12px 0; }
+  .designs-report .designs-size-section .ant-card-extra { width: 100%; margin-inline-start: 0; }
+  .designs-code-filter { width: 100%; }
+  .designs-global-filter { width: 100%; }
+  .designs-report .designs-metrics .ant-card-body { min-height: 0; }
+}
