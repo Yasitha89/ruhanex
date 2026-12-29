@@ -26,6 +26,7 @@ import {
 import { getEnergyMeterData, getHistoricalEnergyUsage } from "../api/energyApi";
 import EnergyPowerGauge from "../components/EnergyPowerGauge";
 import EnergyOverviewMiniChart from "../components/EnergyOverviewMiniChart";
+import { MONTHLY_ENERGY_TARIFFS, monthlyTariffRequest, readMonthlyTariffTotal, readMonthlyTariffSeries, tariffDayHasStarted } from '../utils/monthlyEnergyTariffs';
 import MonthlyEnergyTariffChart from "../components/MonthlyEnergyTariffChart";
 import EnergyOverviewUsageChart from "../components/EnergyOverviewUsageChart";
 import {
@@ -63,11 +64,11 @@ const ENERGY_SOURCES = {
 const VIEW_OPTIONS = ["Day", "Week", "Month", "Year"];
 
 const SUMMARY_PERIODS = [
-  { key: "today", title: "Today", interval: "1h" },
-  { key: "7d", title: "Last 7 Days", interval: "1d" },
-  { key: "month", title: "This Month", interval: "1d" },
-  { key: "year", title: "This Year", interval: "1mo" },
-  { key: "3y", title: "Last 3 Years", interval: "1y" },
+  { key: "today", title: "Today", interval: "1h", refreshMinutes: 5 },
+  { key: "7d", title: "Last 7 Days", interval: "1d", refreshMinutes: 15 },
+  { key: "month", title: "This Month", interval: "1d", refreshMinutes: 30 },
+  { key: "year", title: "This Year", interval: "1mo", refreshMinutes: 60 },
+  { key: "3y", title: "Last 3 Years", interval: "1y", refreshMinutes: 24 * 60 },
 ];
 const CEB_SUMMARY_PERIODS = SUMMARY_PERIODS.filter(period => !['7d', '3y'].includes(period.key));
 
@@ -249,7 +250,8 @@ export default function EnergyOverview() {
   const activeSource = ENERGY_SOURCES[activeSourceKey];
   const activeDeviceIds = activeSource.deviceIds;
   const summaryPeriods = activeSourceKey === 'ceb' ? CEB_SUMMARY_PERIODS : SUMMARY_PERIODS;
-  const [tariffRefresh, setTariffRefresh] = useState(0);
+  const [tariffCharts, setTariffCharts] = useState({});
+  const refreshSmallCharts = useRef(null);
 
   const [liveData, setLiveData] = useState(null);
   const [liveError, setLiveError] = useState("");
@@ -313,7 +315,7 @@ export default function EnergyOverview() {
   }, [activeDeviceIds, activeSource.label]);
 
   const loadSummaryPeriod = useCallback(
-    async (period, referenceTime) => {
+    async (period, referenceTime, signal) => {
       setSummaryLoading((current) => ({ ...current, [period.key]: true }));
       setSummaryErrors((current) => ({ ...current, [period.key]: "" }));
 
@@ -327,15 +329,18 @@ export default function EnergyOverview() {
           fromTime: request.fromTime,
           toTime: request.toTime,
           interval: request.interval,
+          signal,
           panel: PANEL,
         });
 
+        if (signal.aborted) return;
         setSummaryData((current) => ({
           ...current,
           [period.key]: extractUsageRecords(result),
         }));
         setSummaryCutoffs(current => ({ ...current, [period.key]: request.toTime }));
       } catch (error) {
+        if (signal.aborted) return;
         setSummaryData((current) => ({ ...current, [period.key]: [] }));
         setSummaryErrors((current) => ({
           ...current,
@@ -345,18 +350,31 @@ export default function EnergyOverview() {
             `Unable to load ${period.title} energy data.`,
         }));
       } finally {
-        setSummaryLoading((current) => ({ ...current, [period.key]: false }));
+        if (!signal.aborted) setSummaryLoading((current) => ({ ...current, [period.key]: false }));
       }
     },
     [activeDeviceIds],
   );
 
-  const loadSummaryData = useCallback(() => {
-    const end = colomboNow();
-    summaryPeriods.forEach((period) => {
-      loadSummaryPeriod(period, end);
-    });
-  }, [loadSummaryPeriod, summaryPeriods]);
+  const loadTariff = useCallback(async (tariff, now, signal) => {
+    let result;
+    try {
+      const response = await getHistoricalEnergyUsage({ ...monthlyTariffRequest(tariff, now), signal, timeout: 60000 });
+      const days = readMonthlyTariffSeries(response, now);
+      let total = null, error = '';
+      try { total = readMonthlyTariffTotal(response); } catch (e) { error = e.message; }
+      if (days.some(day => day.value == null && tariffDayHasStarted(day.date, tariff, now))) error ||= 'Some elapsed tariff periods are missing readings from one or more factory meters.';
+      result = { days, total, error };
+    } catch (error) {
+      result = { days: [], total: null, error: error?.message || 'Unavailable' };
+    }
+    if (!signal.aborted) {
+      setTariffCharts(current => ({
+        ...current,
+        [tariff.key]: { ...result, month: now.format('MMMM YYYY') },
+      }));
+    }
+  }, []);
 
   const loadMainChart = useCallback(async () => {
     setChartLoading(true);
@@ -402,13 +420,49 @@ export default function EnergyOverview() {
   }, [activeSourceKey]);
 
   useEffect(() => {
-    const initialTimer = window.setTimeout(loadSummaryData, 0);
-    const refreshTimer = window.setInterval(loadSummaryData, 300000);
-    return () => {
-      window.clearTimeout(initialTimer);
-      window.clearInterval(refreshTimer);
+    const controller = new AbortController();
+    const { signal } = controller;
+    setTariffCharts({});
+    const jobs = summaryPeriods.map(period => ({
+      minutes: period.refreshMinutes,
+      run: now => loadSummaryPeriod(period, now, signal),
+    }));
+    if (activeSourceKey === 'ceb') {
+      // Run the monthly tariffs before the year-to-date query.
+      jobs.splice(summaryPeriods.findIndex(period => period.key === 'year'), 0,
+        ...MONTHLY_ENERGY_TARIFFS.map(tariff => ({
+          minutes: 15,
+          run: now => loadTariff(tariff, now, signal),
+        })),
+      );
+    }
+
+    // Share one queue across initial, manual and scheduled refreshes.
+    const pending = new Set();
+    let tail = Promise.resolve();
+    const enqueue = (job, now) => {
+      if (pending.has(job)) return;
+      pending.add(job);
+      tail = tail.then(() => {
+        if (!signal.aborted) return job.run(now);
+      }).catch(error => console.error(error)).finally(() => pending.delete(job));
     };
-  }, [loadSummaryData]);
+    const refresh = () => {
+      const now = colomboNow();
+      jobs.forEach(job => enqueue(job, now));
+    };
+    refreshSmallCharts.current = refresh;
+    const initialTimer = window.setTimeout(refresh, 0);
+    const timers = jobs.map(job =>
+      window.setInterval(() => enqueue(job, colomboNow()), job.minutes * 60_000),
+    );
+    return () => {
+      controller.abort();
+      refreshSmallCharts.current = null;
+      window.clearTimeout(initialTimer);
+      timers.forEach(timer => window.clearInterval(timer));
+    };
+  }, [activeSourceKey, summaryPeriods, loadSummaryPeriod, loadTariff]);
 
   useEffect(() => {
     const timer = window.setTimeout(loadMainChart, 0);
@@ -428,10 +482,9 @@ export default function EnergyOverview() {
   const gaugeMax = 2500;
 
   const refreshAll = () => {
-    setTariffRefresh(value => value + 1);
     setLiveLoading(true);
     loadLiveData();
-    loadSummaryData();
+    refreshSmallCharts.current?.();
     loadMainChart();
   };
 
@@ -883,7 +936,7 @@ export default function EnergyOverview() {
                   }
                 />
               ))}
-              {activeSourceKey === 'ceb' && <MonthlyEnergyTariffChart refreshKey={tariffRefresh} />}
+              {activeSourceKey === 'ceb' && <MonthlyEnergyTariffChart charts={tariffCharts} />}
             </div>
           </Col>
         </Row>
