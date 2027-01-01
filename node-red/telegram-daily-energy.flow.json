@@ -1,0 +1,280 @@
+[
+  {
+    "id": "rx_midnight_energy",
+    "type": "tab",
+    "label": "CEB daily energy • Telegram",
+    "disabled": false,
+    "info": "See node-red/telegram-daily-energy.README.md. Scheduled delivery is disabled by default."
+  },
+  {
+    "id": "rx_midnight_energytest",
+    "z": "rx_midnight_energy",
+    "type": "inject",
+    "name": "TEST • private only",
+    "x": 160,
+    "y": 80,
+    "wires": [
+      [
+        "rx_midnight_energystart"
+      ]
+    ],
+    "props": [
+      {
+        "p": "mode",
+        "v": "test",
+        "vt": "str"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": 0.1
+  },
+  {
+    "id": "rx_midnight_energyclock",
+    "z": "rx_midnight_energy",
+    "type": "inject",
+    "name": "Check Colombo midnight",
+    "x": 160,
+    "y": 140,
+    "wires": [
+      [
+        "rx_midnight_energystart"
+      ]
+    ],
+    "props": [
+      {
+        "p": "mode",
+        "v": "clock",
+        "vt": "str"
+      }
+    ],
+    "repeat": "",
+    "crontab": "* * * * *",
+    "once": false,
+    "onceDelay": 0.1
+  },
+  {
+    "id": "rx_midnight_energystart",
+    "z": "rx_midnight_energy",
+    "type": "function",
+    "name": "Select day and destination",
+    "x": 440,
+    "y": 110,
+    "wires": [
+      [
+        "rx_midnight_energyread"
+      ],
+      [
+        "rx_midnight_energystatus"
+      ]
+    ],
+    "outputs": 2,
+    "func": "function telegramGroupIds(env) {\n  const raw=String(env.get('TELEGRAM_APPROVED_GROUP_IDS')||'').trim();\n  if(!raw)return [];\n  const ids=raw.split(',').map(id=>id.trim());\n  // Backend configuration only. Invalid configuration fails closed.\n  if(ids.length>20||ids.some(id=>!/^-[1-9]\\d{0,18}$/.test(id)))return [];\n  return [...new Set(ids)];\n}\nreturn (function(msg,env,flow){\n const test=msg.mode==='test'\n const local=new Date(Date.now()+330*60000)\n const enabled=env.get('ENERGY_REPORT_MODE')\n if(!test && (msg.mode!=='clock'||local.getUTCHours()!==0||local.getUTCMinutes()!==0||!['private','group'].includes(enabled)))return null\n const group=!test && enabled==='group'\n const chats=group?telegramGroupIds(env):[String(env.get('ENERGY_REPORT_PRIVATE_ID')||'').trim()]\n if(!chats.length||(!group&&!/^[1-9]\\d*$/.test(chats[0]))||!env.get('TELEGRAM_BOT_TOKEN'))\n   return [null,{payload:'Blocked. Check the bot token, destination and group allowlist.'}]\n const day=86400000\n const end=local.setUTCHours(0,0,0,0)-330*60000\n const date=new Date(end-day+330*60000).toISOString().slice(0,10)\n if(!test && flow.get('lastScheduled')===date)return null\n if(!test)flow.set('lastScheduled',date)\n const iso=t=>new Date(t).toISOString()\n const query=`import \"date\"\nimport \"timezone\"\noption location = timezone.location(name:\"Asia/Colombo\")\nfrom(bucket:\"energy_monitoring\")\n |> range(start:time(v:\"${iso(end-2*day)}\"),stop:time(v:\"${iso(end)}\"))\n |> filter(fn:(r)=>r._measurement==\"energy_data\" and r._field==\"energy_increment_kwh\" and r.panel==\"ATS1\" and (r.device_id==\"1\" or r.device_id==\"3\" or r.device_id==\"5\"))\n |> filter(fn:(r)=>r._value>=0.0)\n |> group(columns:[\"panel\",\"device_id\"])\n |> aggregateWindow(every:30m,fn:sum,createEmpty:false,timeSrc:\"_start\")\n |> map(fn:(r)=>({r with mins:date.hour(t:r._time)*60+date.minute(t:r._time)}))\n |> map(fn:(r)=>({r with reportDay:if r._time < time(v:\"${iso(end-day)}\") then \"previous\" else \"selected\",tariff:if r.mins>=330 and r.mins<1110 then \"day\" else if r.mins>=1110 and r.mins<1350 then \"peak\" else \"offPeak\"}))\n |> group(columns:[\"panel\",\"device_id\",\"reportDay\",\"tariff\"])\n |> reduce(identity:{kwh:0.0,samples:0},fn:(r,accumulator)=>({kwh:accumulator.kwh+float(v:r._value),samples:accumulator.samples+1}))\n |> group(columns:[])`\n return [{query,report:{date,chats,group,test}},null]\n})(msg,env,flow);",
+    "initialize": "",
+    "finalize": "",
+    "libs": []
+  },
+  {
+    "id": "rx_midnight_energyread",
+    "z": "rx_midnight_energy",
+    "type": "influxdb in",
+    "name": "Two calendar days • ATS1",
+    "x": 740,
+    "y": 110,
+    "wires": [
+      [
+        "rx_midnight_energyformat"
+      ]
+    ],
+    "org": "Ruhanex",
+    "influxdb": "eef122fda5340dac",
+    "query": "",
+    "rawOutput": false,
+    "precision": "",
+    "retentionPolicy": ""
+  },
+  {
+    "id": "rx_midnight_energyformat",
+    "z": "rx_midnight_energy",
+    "type": "function",
+    "name": "Check coverage and calculate kWh",
+    "x": 210,
+    "y": 240,
+    "wires": [
+      [
+        "rx_midnight_energyai"
+      ],
+      [
+        "rx_midnight_energycompose"
+      ],
+      [
+        "rx_midnight_energystatus"
+      ]
+    ],
+    "outputs": 3,
+    "func": "return (function(msg,env){\n const r=msg.report\n const fmt=n=>n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})\n function summarize(day){\n   const totals={day:0,peak:0,offPeak:0}\n   for(const id of [1,3,5]){\n     for(const [tariff,count] of Object.entries({day:26,peak:8,offPeak:14})){\n       const matches=msg.payload.filter(x=>x.panel==='ATS1'&&Number(x.device_id)===id&&x.reportDay===day&&x.tariff===tariff)\n       const row=matches[0]\n       if(matches.length!==1||row.samples!==count||!Number.isFinite(row.kwh)||row.kwh<0)return null\n       totals[tariff]+=row.kwh\n     }\n   }\n   return {...totals,total:totals.day+totals.peak+totals.offPeak}\n }\n const a=summarize('selected'), b=summarize('previous')\n if(!a)return [null,null,{payload:'Report withheld for '+r.date+'. Missing or invalid meter half-hours. Check InfluxDB and retest privately.'}]\n const diff=b?Math.round((a.total-b.total)*100)/100:0\n const direction=diff>0?'higher':diff<0?'lower':'unchanged'\n const percent=b&&b.total>0?' ('+fmt(Math.abs(diff)*100/b.total)+'%)':''\n r.change=!b?'Previous day unavailable.':!diff?'Usage was unchanged from the previous day.':\n   fmt(Math.abs(diff))+' kWh'+percent+' '+direction+' than the previous day.'\n const tariffs=[\n   ['day','☀️ Day','ENERGY_RATE_DAY'],\n   ['peak','🔶 Peak','ENERGY_RATE_PEAK'],\n   ['offPeak','🌙 Off-peak','ENERGY_RATE_OFF_PEAK']\n ]\n let cost=0\n const lines=tariffs.map(([key,label,variable])=>{\n   const raw=String(env.get(variable)??'').trim()\n   const rate=/^[0-9]+(?:[.][0-9]+)?$/.test(raw)?Number(raw):NaN\n   cost+=a[key]*rate\n   const line=label+' — <b>'+fmt(a[key])+'</b>'\n   if(!b)return line\n   const delta=Math.round((a[key]-b[key])*100)/100\n   return line+' ('+(delta>0?'+':'')+fmt(delta)+')'\n })\n r.total=fmt(a.total)+' kWh'\n const charge=Number.isFinite(cost)?'LKR '+fmt(cost):'Unavailable (check tariff rates)'\n r.trend=!b?'🔌':diff>0?'📈':diff<0?'📉':'↔️'\n r.details=['📊 <b>Tariffs in kWh</b>'+(b?' (change vs previous day)':''),...lines,'','💰 <b>Daily energy charge: '+charge+'</b>'].join('\\n')\n if(!env.get('OPENAI_API_KEY')||!env.get('OPENAI_MODEL'))return [null,{report:r},null]\n return [{report:r,url:'https://api.openai.com/v1/responses',requestTimeout:30000,\n   headers:{Authorization:'Bearer '+env.get('OPENAI_API_KEY'),'Content-Type':'application/json'},\n   payload:{model:env.get('OPENAI_MODEL'),store:false,\n     instructions:'Write one or two short conversational English sentences for a factory electricity update. Start directly without a greeting, Team, or the phrase \"day just ended\". Vary the opening words and sentence structure from recent updates. Include {total} literally once (includes kWh). End with {change} literally once (includes final punctuation). No digits, markdown, causes, advice or additional claims.',\n     input:JSON.stringify({total:r.total,comparison:r.change,avoidOpenings:flow.get(r.group?'groupOpenings':'privateOpenings')||[]})}},null,null]\n})(msg,env,flow);",
+    "initialize": "",
+    "finalize": "",
+    "libs": []
+  },
+  {
+    "id": "rx_midnight_energyai",
+    "z": "rx_midnight_energy",
+    "type": "http request",
+    "name": "AI introduction",
+    "x": 520,
+    "y": 240,
+    "wires": [
+      [
+        "rx_midnight_energycompose"
+      ]
+    ],
+    "method": "POST",
+    "ret": "obj",
+    "paytoqs": "ignore",
+    "url": "",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": true,
+    "headers": []
+  },
+  {
+    "id": "rx_midnight_energycompose",
+    "z": "rx_midnight_energy",
+    "type": "function",
+    "name": "Insert verified numbers",
+    "x": 780,
+    "y": 240,
+    "wires": [
+      [
+        "rx_midnight_energytelegram"
+      ],
+      [
+        "rx_midnight_energystatus"
+      ]
+    ],
+    "outputs": 2,
+    "func": "function telegramGroupIds(env) {\n  const raw=String(env.get('TELEGRAM_APPROVED_GROUP_IDS')||'').trim();\n  if(!raw)return [];\n  const ids=raw.split(',').map(id=>id.trim());\n  // Backend configuration only. Invalid configuration fails closed.\n  if(ids.length>20||ids.some(id=>!/^-[1-9]\\d{0,18}$/.test(id)))return [];\n  return [...new Set(ids)];\n}\nreturn (function(msg,env){\n const r=msg.report\n if(!r)return [null,{payload:'Report context unavailable.'}]\n const token=env.get('TELEGRAM_BOT_TOKEN')\n const groups=telegramGroupIds(env)\n const privateId=String(env.get('ENERGY_REPORT_PRIVATE_ID')||'').trim()\n if(!token||(!r.test&&env.get('ENERGY_REPORT_MODE')!==(r.group?'group':'private'))||\n   !r.chats?.length||(r.group?(r.test||!r.chats.every(id=>groups.includes(id))):\n   r.chats.length!==1||r.chats[0]!==privateId||!/^[1-9]\\d*$/.test(privateId)))\n   return [null,{payload:'Delivery blocked by destination settings.'}]\n const intro=msg.statusCode===200&&msg.payload?.status==='completed'?\n   msg.payload.output?.flatMap(x=>x.content||[]).find(x=>x.type==='output_text')?.text?.trim():''\n const key=r.group?'groupOpenings':'privateOpenings'\n const recent=flow.get(key)||[]\n const opening=s=>s.toLowerCase().replace(/[^a-z]+/g,' ').trim().split(' ').slice(0,4).join(' ')\n const ai=Boolean(intro&&intro.length<=240&&/^[^{}\\d]*\\{total\\}[^{}\\d]*\\{change\\}$/.test(intro)\n   &&!/(^team\\b|day just ended)/i.test(intro)&&!recent.includes(opening(intro)))\n const alternatives=[\n   'We used {total} of electricity.',\n   'Yesterday’s electricity use came to {total}.',\n   'The factory used {total} over the full day.',\n   'Our meters recorded {total} of electricity use.',\n   'Across all meters, we used {total}.',\n   'Electricity consumption reached {total} yesterday.'\n ]\n const lead=ai?intro:alternatives.find(s=>!recent.includes(opening(s)))\n flow.set(key,[opening(lead),...recent].slice(0,5))\n const template=ai?lead:lead+(/^[0-9]/.test(r.change)?' That’s ':' ')+'{change}'\n const escape=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')\n const sentence=escape(template).replace('{total}','<b>'+r.total+'</b>').replace('{change}','<b>'+r.change+'</b>')\n const text=(r.test?'[PRIVATE TEST] ':'')+'⚡ <b>CEB • '+r.date+' • Sri Lanka</b>\\nMidnight to midnight\\n\\n'+r.trend+' '+sentence+'\\n\\n'+r.details\n return [r.chats.map(chat=>({url:'https://api.telegram.org/bot'+token+'/sendMessage',requestTimeout:20000,\n   headers:{'Content-Type':'application/json'},payload:{chat_id:chat,text,parse_mode:'HTML'},\n   summary:{date:r.date,destination:r.group?'group':'private',ai}})),null]\n})(msg,env,flow);",
+    "initialize": "",
+    "finalize": "",
+    "libs": []
+  },
+  {
+    "id": "rx_midnight_energytelegram",
+    "z": "rx_midnight_energy",
+    "type": "http request",
+    "name": "Telegram sendMessage",
+    "x": 210,
+    "y": 360,
+    "wires": [
+      [
+        "rx_midnight_energyresult"
+      ]
+    ],
+    "method": "POST",
+    "ret": "obj",
+    "paytoqs": "ignore",
+    "url": "",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": true,
+    "headers": []
+  },
+  {
+    "id": "rx_midnight_energyresult",
+    "z": "rx_midnight_energy",
+    "type": "function",
+    "name": "Safe delivery status",
+    "x": 490,
+    "y": 360,
+    "wires": [
+      [
+        "rx_midnight_energystatus"
+      ]
+    ],
+    "outputs": 1,
+    "func": "return (function(msg){\n return {payload:{...msg.summary,delivered:msg.statusCode===200&&msg.payload?.ok===true}}\n})(msg,env,flow);",
+    "initialize": "",
+    "finalize": "",
+    "libs": []
+  },
+  {
+    "id": "rx_midnight_energycatchai",
+    "z": "rx_midnight_energy",
+    "type": "catch",
+    "name": "AI unavailable • use fallback",
+    "x": 510,
+    "y": 300,
+    "wires": [
+      [
+        "rx_midnight_energycompose"
+      ]
+    ],
+    "scope": [
+      "rx_midnight_energyai"
+    ],
+    "uncaught": false
+  },
+  {
+    "id": "rx_midnight_energycatch",
+    "z": "rx_midnight_energy",
+    "type": "catch",
+    "name": "Database or delivery error",
+    "x": 210,
+    "y": 440,
+    "wires": [
+      [
+        "rx_midnight_energyfail"
+      ]
+    ],
+    "scope": [
+      "rx_midnight_energyread",
+      "rx_midnight_energyformat",
+      "rx_midnight_energystart",
+      "rx_midnight_energycompose",
+      "rx_midnight_energytelegram",
+      "rx_midnight_energyresult"
+    ],
+    "uncaught": false
+  },
+  {
+    "id": "rx_midnight_energyfail",
+    "z": "rx_midnight_energy",
+    "type": "function",
+    "name": "Remove sensitive details",
+    "x": 490,
+    "y": 440,
+    "wires": [
+      [
+        "rx_midnight_energystatus"
+      ]
+    ],
+    "outputs": 1,
+    "func": "return (function(msg){\n return {payload:{failedAt:msg.error?.source?.name||'Energy report',message:'Check data and delivery before retrying.'}}\n})(msg,env,flow);",
+    "initialize": "",
+    "finalize": "",
+    "libs": []
+  },
+  {
+    "id": "rx_midnight_energystatus",
+    "z": "rx_midnight_energy",
+    "type": "debug",
+    "name": "Energy report status",
+    "x": 810,
+    "y": 400,
+    "wires": [],
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg"
+  }
+]

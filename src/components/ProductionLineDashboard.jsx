@@ -39,6 +39,7 @@ import CommunicationDot from "./CommunicationDot";
 import ShiftTileCountChart from "./ShiftTileCountChart";
 import ShiftGradeChart from "./ShiftGradeChart";
 import ShiftQualityTrendChart from "./ShiftQualityTrendChart";
+import { designChanges } from "../utils/shiftDesignMarkers";
 import {
   getProductionLiveSummary,
   getProductionMonthlySummary,
@@ -178,6 +179,10 @@ export default function ProductionLineDashboard({ line, title = line, operatorVi
     openStop: false,
   });
   const [selectedShiftStats, setSelectedShiftStats] = useState(null);
+  const changes = useMemo(
+    () => designChanges(selectedShiftStats?.codeWiseProductionTimeline),
+    [selectedShiftStats],
+  );
   const [analysisLoading, setAnalysisLoading] = useState(true);
   const [qualityRefreshKey, setQualityRefreshKey] = useState(0);
 
@@ -1328,6 +1333,7 @@ export default function ProductionLineDashboard({ line, title = line, operatorVi
                   <strong>Shift Quality Trend ({selectedShift}, {selectedDate.format('DD MMM YYYY')})</strong>
                 </div>
                 <ShiftQualityTrendChart
+                  changes={changes}
                   key={`quality-trend:${line}:${selectedDateString}:${selectedShift}`}
                   line={line}
                   date={selectedDateString}
@@ -1365,6 +1371,7 @@ export default function ProductionLineDashboard({ line, title = line, operatorVi
                 </span>
               </div>
               <ShiftTileCountChart
+                changes={changes}
                 key={`tiles-${line}-${selectedDateString}-${selectedShift}`}
                 data={tileSeries}
                 loading={analysisLoading}

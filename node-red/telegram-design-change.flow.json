@@ -1,0 +1,170 @@
+[
+  {
+    "id": "rx_design_alert",
+    "type": "tab",
+    "label": "Design changes • Telegram",
+    "info": "See telegram-design-change.README.md. Automatic alerts default to off."
+  },
+  {
+    "id": "rx_design_alert_in",
+    "z": "rx_design_alert",
+    "type": "link in",
+    "name": "Confirmed line design changes",
+    "x": 130,
+    "y": 100,
+    "wires": [
+      [
+        "rx_design_alert_prepare"
+      ]
+    ],
+    "links": []
+  },
+  {
+    "id": "rx_design_alert_test",
+    "z": "rx_design_alert",
+    "type": "inject",
+    "name": "TEST • private sample only",
+    "x": 170,
+    "y": 180,
+    "wires": [
+      [
+        "rx_design_alert_prepare"
+      ]
+    ],
+    "props": [
+      {
+        "p": "topic",
+        "vt": "str",
+        "v": "private-sample"
+      }
+    ],
+    "topic": "private-sample",
+    "repeat": "",
+    "crontab": "",
+    "once": false
+  },
+  {
+    "id": "rx_design_alert_prepare",
+    "z": "rx_design_alert",
+    "type": "function",
+    "name": "Validate recipient and format alert",
+    "x": 440,
+    "y": 100,
+    "wires": [
+      [
+        "rx_design_alert_post"
+      ],
+      [
+        "rx_design_alert_debug"
+      ],
+      [
+        "rx_design_alert_ai"
+      ]
+    ],
+    "outputs": 3,
+    "func": "function telegramGroupIds(env) {\n  const raw=String(env.get('TELEGRAM_APPROVED_GROUP_IDS')||'').trim();\n  if(!raw)return [];\n  const ids=raw.split(',').map(id=>id.trim());\n  // Backend configuration only. Invalid configuration fails closed.\n  if(ids.length>20||ids.some(id=>!/^-[1-9]\\d{0,18}$/.test(id)))return [];\n  return [...new Set(ids)];\n}\nreturn (function prepare(msg,env,flow) {\n  const draft=msg.alertDraft;\n  const test=draft?draft.test:msg.topic==='private-sample';\n  const mode=test?'private':String(env.get('DESIGN_ALERT_MODE')||'off').trim();\n  if(!['private','group'].includes(mode))return null;\n  const e=draft?draft.event:test?{line:'Keda 1',before:'DEMO-A',after:'DEMO-B',size:'600x600',source:'Sample',at:Date.now()}:msg.designChange;\n  if(!e?.line||!e.after||e.before===e.after||!Number.isFinite(e.at))return null;\n  const token=env.get('TELEGRAM_BOT_TOKEN');\n  const group=mode==='group';\n  const ids=group?telegramGroupIds(env):[String(env.get('DESIGN_ALERT_PRIVATE_ID')||env.get('ENERGY_REPORT_PRIVATE_ID')||'').trim()];\n  if(!token||!ids.length||(!group&&!/^[1-9]\\d*$/.test(ids[0])))\n    return [null,{payload:'Design alert blocked. Check bot token and destination settings.'}];\n  const safe=value=>String(value||'').replace(/[\\x00-\\x1f]/g,' ').trim().slice(0,120)\n    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');\n  if(draft && (mode!==draft.mode||JSON.stringify(ids)!==JSON.stringify(draft.ids)))return null;\n  const key=group?'designGroupHistory':'designPrivateHistory';\n  const recent=(flow.get(key)||[]).filter(t=>!t.includes('{actor}'));\n  const fields=['line','change','time'];\n  if(!draft && env.get('OPENAI_API_KEY') && env.get('OPENAI_MODEL')){\n    return [null,null,{\n      alertDraft:{event:{line:e.line,before:e.before,after:e.after,at:e.at},test,mode,ids},\n      url:'https://api.openai.com/v1/responses',requestTimeout:8000,\n      headers:{Authorization:'Bearer '+env.get('OPENAI_API_KEY'),'Content-Type':'application/json'},\n      payload:{model:env.get('OPENAI_MODEL'),store:false,\n        instructions:'Write a single natural English sentence for a colleague reporting a confirmed design code change on a factory line. Return only the sentence template. Include each listed placeholder exactly once. {line} is the line name, {change} expands to \"from OLD to NEW\" or \"to NEW\", {time} is a clock time. Do not mention any person, user, or operator. Use the words \"changed\" and \"design code\". Never use \"updated\" or announcement language. Vary the opening and structure from recent templates. No greetings, extra facts, names, digits, emoji or formatting.',\n        input:JSON.stringify({placeholders:fields.map(k=>'{'+k+'}'),avoid:recent})}\n    }];\n  }\n  const candidate=msg.statusCode===200 && msg.payload?.status==='completed' && Array.isArray(msg.payload.output)\n    ? msg.payload.output.flatMap(x=>x?.content||[]).find(x=>x?.type==='output_text')?.text : '';\n  const template=typeof candidate==='string'?candidate.trim():'';\n  const tokens=template.match(/[{][a-z]+[}]/g)||[];\n  const ai=Boolean(draft && template.length<=180 && tokens.length===fields.length &&\n    fields.every(k=>tokens.includes('{'+k+'}')) && /\\bdesign code\\b/i.test(template) && /\\bchanged\\b/i.test(template) && !/\\bupdat(?:e[ds]?|ing)\\b/i.test(template) &&\n    /^[a-zA-Z ,.'-]+$/.test(template.replace(/[{][a-z]+[}]/g,' ')) && !recent.includes(template));\n  const choices=[\n    'The design code on {line} was changed {change} at {time}.',\n    'At {time}, the design code on {line} changed {change}.',\n    'On {line}, the design code changed {change} at {time}.',\n    'At {time}, {line}’s design code was changed {change}.',\n    'The design code for {line} changed at {time} {change}.'\n  ];\n  const selected=ai?template:choices.find(t=>!recent.includes(t));\n  flow.set(key,[selected,...recent].slice(0,4));\n  const design=(value,current=false)=>{\n    const code=safe(value);\n    if(code.includes('.'))return '<code>'+code+'</code>';\n    return current?'<b>'+code+'</b>':code;\n  };\n  const values={\n    line:'<b>'+safe(e.line)+'</b>',\n    change:(e.before?'from '+design(e.before)+' ':'')+'to '+design(e.after,true),\n    time:new Date(e.at).toLocaleTimeString('en-GB',{timeZone:'Asia/Colombo',hour:'2-digit',minute:'2-digit',hour12:false})\n  };\n  const text='🟢 '+(test?'[PRIVATE TEST] ':'')+selected.replace(/[{]([a-z]+)[}]/g,(_,k)=>values[k]);\n  return [ids.map(chat_id=>({\n    url:'https://api.telegram.org/bot'+token+'/sendMessage',requestTimeout:15000,\n    headers:{'Content-Type':'application/json'},payload:{chat_id,text,parse_mode:'HTML'},\n    destination:group?'group':'private',test,ai\n  })),null];\n} )(msg,env,flow);"
+  },
+  {
+    "id": "rx_design_alert_ai",
+    "z": "rx_design_alert",
+    "type": "http request",
+    "name": "Write design update",
+    "x": 430,
+    "y": 360,
+    "wires": [
+      [
+        "rx_design_alert_prepare"
+      ]
+    ],
+    "method": "POST",
+    "ret": "obj",
+    "url": "",
+    "paytoqs": "ignore",
+    "headers": [],
+    "senderr": true,
+    "persist": false
+  },
+  {
+    "id": "rx_design_alert_fallback",
+    "z": "rx_design_alert",
+    "type": "catch",
+    "name": "AI unavailable • use local wording",
+    "x": 170,
+    "y": 360,
+    "wires": [
+      [
+        "rx_design_alert_prepare"
+      ]
+    ],
+    "scope": [
+      "rx_design_alert_ai"
+    ],
+    "uncaught": false
+  },
+  {
+    "id": "rx_design_alert_post",
+    "z": "rx_design_alert",
+    "type": "http request",
+    "name": "Send design alert",
+    "x": 750,
+    "y": 100,
+    "wires": [
+      [
+        "rx_design_alert_status"
+      ]
+    ],
+    "method": "POST",
+    "ret": "obj",
+    "url": "",
+    "paytoqs": "ignore",
+    "headers": [],
+    "senderr": true,
+    "persist": false
+  },
+  {
+    "id": "rx_design_alert_catch",
+    "z": "rx_design_alert",
+    "type": "catch",
+    "name": "Delivery error",
+    "x": 740,
+    "y": 180,
+    "wires": [
+      [
+        "rx_design_alert_status"
+      ]
+    ],
+    "scope": [
+      "rx_design_alert_post",
+      "rx_design_alert_prepare"
+    ],
+    "uncaught": false
+  },
+  {
+    "id": "rx_design_alert_status",
+    "z": "rx_design_alert",
+    "type": "function",
+    "name": "Safe delivery status",
+    "x": 740,
+    "y": 260,
+    "wires": [
+      [
+        "rx_design_alert_debug"
+      ]
+    ],
+    "outputs": 1,
+    "func": "return {payload:{destination:msg.destination,ai:msg.ai,test:msg.test,delivered:!msg.error && msg.statusCode===200 && msg.payload?.ok===true}};"
+  },
+  {
+    "id": "rx_design_alert_debug",
+    "z": "rx_design_alert",
+    "type": "debug",
+    "name": "Design alert status",
+    "x": 440,
+    "y": 260,
+    "wires": [],
+    "active": true,
+    "tosidebar": true,
+    "complete": "payload",
+    "targetType": "msg"
+  }
+]

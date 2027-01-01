@@ -128,6 +128,7 @@ export default function HistoricalReport() {
           return {
             id: record?._id || stats?._id,
             ...stats,
+            lineName: stats.lineName || record.lineName || lineName,
           };
         })
         .filter((record) => record?.shiftDate)

@@ -1,13 +1,13 @@
 import { useMemo } from "react";
 import { Empty } from "antd";
 import ZoomableShiftChart from "./ZoomableShiftChart";
-import dayjs from "dayjs";
+import { designMarkerSeries, shiftClock } from "../utils/shiftDesignMarkers";
 
-export default function ShiftTileCountChart({ data = [] }) {
+export default function ShiftTileCountChart({ data = [], changes = [] }) {
   const points = useMemo(
     () =>
       [...data]
-        .filter((item) => item?.time && Number.isFinite(Number(item?.value)))
+        .filter((item) => item?.time && Number.isFinite(+new Date(item.time)) && Number.isFinite(Number(item.value)))
         .sort((a, b) => new Date(a.time) - new Date(b.time)),
     [data],
   );
@@ -22,17 +22,16 @@ export default function ShiftTileCountChart({ data = [] }) {
         formatter: (params) => {
           const p = params?.[0];
           if (!p) return "";
-          return `${p.axisValue}<br/><strong>${Number(p.value).toLocaleString()} tiles</strong>`;
+          return `${shiftClock(p.value[0])}<br/><strong>${p.value[1].toLocaleString()} tiles</strong>`;
         },
       },
       xAxis: {
-        type: "category",
-        boundaryGap: false,
-        data: points.map((p) => dayjs(p.time).format("HH:mm")),
+        type: "time",
         name: "Time",
         nameLocation: "middle",
         nameGap: 32,
-        axisLabel: { hideOverlap: true },
+        axisLabel: { formatter: shiftClock, hideOverlap: true },
+        axisPointer: { label: { formatter: params => shiftClock(params.value) } },
       },
       yAxis: {
         type: "value",
@@ -53,11 +52,12 @@ export default function ShiftTileCountChart({ data = [] }) {
           lineStyle: { width: 2, color: "#1677ff" },
           itemStyle: { color: "#1677ff" },
           areaStyle: { color: "rgba(22,119,255,0.10)" },
-          data: points.map((p) => Number(p.value || 0)),
+          data: points.map((p) => [+new Date(p.time), Number(p.value)]),
         },
+        designMarkerSeries(changes),
       ],
     }),
-    [points],
+    [points, changes],
   );
 
   if (!points.length) {

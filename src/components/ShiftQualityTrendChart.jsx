@@ -2,17 +2,15 @@ import { useEffect, useState } from 'react';
 import { Spin } from 'antd';
 import ZoomableShiftChart from './ZoomableShiftChart';
 import { getProductionQualityTrend } from '../api/productionDashboardApi';
+import { designMarkerSeries, shiftClock as clock } from '../utils/shiftDesignMarkers';
 
-const clock = value => new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'Asia/Colombo', hour: '2-digit', minute: '2-digit', hour12: false,
-}).format(new Date(value));
 const definitions = [
   { name: 'First quality', field: 'firstQuality', color: '#16a34a' },
   { name: 'Normal damages', field: 'normalDamageQuality', color: '#faad14' },
   { name: 'Cut damages', field: 'cutDamageQuality', color: '#ef4444' },
 ];
 
-export default function ShiftQualityTrendChart({ line, date, shift, refreshKey = 0, current = false }) {
+export default function ShiftQualityTrendChart({ line, date, shift, refreshKey = 0, current = false, changes = [] }) {
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(true);
 
@@ -60,7 +58,7 @@ export default function ShiftQualityTrendChart({ line, date, shift, refreshKey =
   const option = {
     animation: false,
     legend: { top: 0, type: 'scroll' },
-    grid: { left: 15, right: 20, top: 45, containLabel: true },
+    grid: { left: 15, right: 20, top: changes.length ? 62 : 45, containLabel: true },
     tooltip: { trigger: 'axis', confine: true, axisPointer: { type: 'line' },
       valueFormatter: value => value == null ? '—' : `${Number(value).toFixed(2)}%` },
     xAxis: { type: 'time', min: result?.from ? Date.parse(result.from) : undefined,
@@ -68,7 +66,7 @@ export default function ShiftQualityTrendChart({ line, date, shift, refreshKey =
       axisPointer: { label: { formatter: params => clock(params.value) } } },
     yAxis: { type: 'value', min: 0, max: 100, axisLabel: { formatter: '{value}%' },
       splitLine: { lineStyle: { color: '#eef2f7' } } },
-    series,
+    series: [...series, designMarkerSeries(changes)],
   };
 
   return (

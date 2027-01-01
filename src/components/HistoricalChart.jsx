@@ -122,7 +122,7 @@ export default function HistoricalChart({
 
     return {
       title: {
-        text: "Keda 1 Historical Shift Performance",
+        text: [data[0]?.lineName, "Historical Shift Performance"].filter(Boolean).join(" "),
         left: "center",
       },
 
@@ -203,7 +203,7 @@ export default function HistoricalChart({
           name: "Percentage (%)",
           position: "left",
           min: 0,
-          max: 100,
+          max: ({ max }) => max > 100 ? Math.ceil((max + 5) / 10) * 10 : 100,
           axisLabel: {
             formatter: "{value}%",
           },
